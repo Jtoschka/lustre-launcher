@@ -63,6 +63,10 @@ export type SubscriptionStatus = {
   gift_total: number;
   gift_next_at: string | null;
   gift_months_done: number;
+  /** пробная неделя Pro: можно взять (подтверждённая почта, Pro ещё не было) */
+  trial_available?: boolean;
+  trial_days?: number;
+  trial_used?: boolean;
 };
 
 /** Пакет внутренней валюты (плоды изгнания) за рубли */
@@ -78,7 +82,13 @@ export type CoinPackage = {
   sort_weight: number;
 };
 
-export type PublicPrices = { plans: ProPlan[]; benefits: ProBenefit[]; packages: CoinPackage[] };
+export type PublicPrices = {
+  plans: ProPlan[]; benefits: ProBenefit[]; packages: CoinPackage[];
+  /** ссылки на товары GGSEL: id тарифа или пакета → ссылка (utils/ggselBuy.ts) */
+  buy_links?: Record<string, string>;
+  /** оплата прямо в лаунчере через RollyPay (СБП, криптовалюта) настроена на сервере */
+  online_payment?: boolean;
+};
 
 /** Цены без входа в аккаунт: тарифы Pro, их преимущества и пакеты валюты */
 export async function getPublicPrices(): Promise<PublicPrices> {
@@ -110,12 +120,22 @@ export async function subscribePro(order: Order = {}): Promise<any> {
   return data.profile;
 }
 
+/** Взять пробную неделю Pro (одна на аккаунт и устройство); возвращает обновлённый профиль */
+export async function startProTrial(): Promise<{ profile: any; days: number }> {
+  const { data } = await api.post('/subscriptions/trial');
+  notifyShopChanged();
+  return data;
+}
+
 export async function cancelPro(): Promise<any> {
   return (await api.post('/subscriptions/cancel')).data.profile;
 }
 
-/** Активировать промокод: сколько дней подписки добавлено и обновлённый профиль */
-export async function redeemProPromo(code: string): Promise<{ days: number; profile: any }> {
+/** Итог активации: промокод, ключ активации (LST-…) или код покупки GGSEL */
+export type RedeemResult = { type?: 'pro_days' | 'coins'; days: number; coins?: number; message?: string; profile: any };
+
+/** Активировать промокод, ключ или код покупки: что выдано и обновлённый профиль */
+export async function redeemProPromo(code: string): Promise<RedeemResult> {
   const { data } = await api.post('/subscriptions/promo', { code });
   notifyShopChanged();
   return data;

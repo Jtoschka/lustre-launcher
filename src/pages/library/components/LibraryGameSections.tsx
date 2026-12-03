@@ -5,6 +5,8 @@ import {
 import ImageLightbox from '../../../components/ImageLightbox';
 import { safeHtml } from '../../../utils/safeHtml';
 import type { Game, InstalledGame } from '../types';
+import GameInstallButton from '../../../components/GameInstallButton';
+import type { GameDownloadState } from '../../../hooks/useGameDownload';
 
 export type GameMediaItem = { id: number; url: string; is_video?: boolean; thumbnail?: string };
 
@@ -82,7 +84,10 @@ const fileName = (p?: string | null) => (p ? p.split(/[\\/]/).pop() || p : '');
 /** Установка на этом компьютере: папка, файл запуска, действия */
 export function InstallPanel({
   installed, onReveal, onPickExe, onCreateShortcut, onUninstall, onInstall, installing, shortcutMsg,
+  downloadState, onOpenDownloads,
 }: {
+  downloadState: GameDownloadState;
+  onOpenDownloads: () => void;
   installed: InstalledGame | null;
   onReveal: () => void;
   onPickExe: () => void;
@@ -119,9 +124,16 @@ export function InstallPanel({
       ) : (
         <>
           <p className="tl-term text-[15px] leading-relaxed text-[var(--muted)]">Игра есть в библиотеке, но не установлена на этом компьютере.</p>
-          <button type="button" onClick={onInstall} disabled={installing} className="tl-btn solid mt-3 w-full justify-center disabled:opacity-50">
-            <Play size={13} className="fill-current" /> {installing ? 'Добавление…' : 'Установить'}
-          </button>
+          <div className="mt-3">
+            <GameInstallButton
+              state={downloadState}
+              idleLabel={<><Play size={13} className="fill-current" /> Установить</>}
+              onStart={onInstall}
+              starting={installing}
+              onOpenDownloads={onOpenDownloads}
+              className="tl-btn solid w-full justify-center"
+            />
+          </div>
         </>
       )}
     </div>

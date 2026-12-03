@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { celebrate } from '../../utils/uiFx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
-import { formatOrderAmount, getPayment, openPaymentUrl, type PaymentOrderView } from '../../api/payments';
+import { formatOrderAmount, getPayment, openPaymentUrl, orderTitle, type PaymentOrderView } from '../../api/payments';
 
 const STATUS_TEXT: Record<string, string> = {
   pending: 'Ожидаем подтверждение оплаты…',
@@ -110,7 +110,7 @@ export default function PaymentResultPage() {
                 {formatOrderAmount(order)} ₽
               </p>
               <p className="tl-term text-[14px] tl-muted mt-1">
-                {isPro ? `Lustre Pro · тариф ${order.plan}` : `Пакет: ${order.coins} плодов изгнания`}
+                {orderTitle(order)}
               </p>
 
               {error && <p className="tl-term text-[13px] text-red-400 mt-3">{error}</p>}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 export type OverlayGame = { id: string | number; name: string; catalogId: number; startedAt: number; playtimeMs: number };
-export type OverlayPrefs = { enabled: boolean; hotkey: string; screenshotHotkey: string; notifications: boolean };
+export type OverlayPrefs = { enabled: boolean; hotkey: string; screenshotHotkey: string; notifications: boolean; hud?: boolean };
 export type OverlayState = { game: OverlayGame | null; prefs: OverlayPrefs; hotkeyLabel: string; screenshotLabel: string };
 
 /** Состояние игрового оверлея из main-процесса (игра, настройки) с подпиской на изменения. */

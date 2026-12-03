@@ -5,10 +5,12 @@ import {
   IconTargetArrow, IconPackage, IconChevronRight, IconLoader2, IconCheck,
 } from '@tabler/icons-react';
 import { getCoinHistory, getCoinPackages, type CoinTx, type CoinPackagesData } from '../../../api/coinHistory';
+import { buyOnGGSEL, useBuyLinks, useOnlinePayment } from '../../../utils/ggselBuy';
 import { createCoinPayment, openPaymentUrl, type PaymentOrderView } from '../../../api/payments';
+import { PaymentModal } from '../../../components/PaymentModal';
+import { apiErrorMessage } from '../../../api/errors';
 import type { ShopData } from '../../../api/shop';
 import { useDialog } from '../../../components/Dialogs';
-import { PaymentModal } from '../../../components/PaymentModal';
 import { nf } from '../constants';
 import CurrencyIcon from '../../../components/icons/CaratIcon';
 
@@ -143,6 +145,8 @@ export function CoinPackagesSection({ isPro, onPaid }: { isPro: boolean; onPaid?
   const dialog = useDialog();
   const [pkgs, setPkgs] = useState<CoinPackagesData | null>(null);
   const [busy, setBusy] = useState('');
+  const buyLinks = useBuyLinks();
+  const onlinePayment = useOnlinePayment();
   const [paying, setPaying] = useState<PaymentOrderView | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -152,18 +156,16 @@ export function CoinPackagesSection({ isPro, onPaid }: { isPro: boolean; onPaid?
 
   if (!pkgs) return null;
 
+  // оплата через RollyPay (СБП, криптовалюта); без неё — ключом на GGSEL
   const buy = async (id: string, title: string) => {
+    if (!onlinePayment) { await buyKey(id, title); return; }
     setBusy(id);
     try {
       const order = await createCoinPayment(id);
       setPaying(order);
       openPaymentUrl(order.payment_url);
     } catch (e: any) {
-      dialog.alert({
-        title: 'Ошибка оплаты',
-        message: e?.response?.data?.error || `Пакет «${title}» нельзя купить прямо сейчас`,
-        tone: 'info',
-      });
+      dialog.alert({ title: 'Ошибка оплаты', message: apiErrorMessage(e, `Пакет «${title}» нельзя купить прямо сейчас`), tone: 'info' });
     } finally {
       setBusy('');
     }
@@ -180,9 +182,20 @@ export function CoinPackagesSection({ isPro, onPaid }: { isPro: boolean; onPaid?
     setPaying(null);
     dialog.alert({
       title: 'Оплата не завершена',
-      message: order.status === 'canceled' ? 'Платёж отменён — можно попробовать снова.' : 'Платёж не прошёл — можно попробовать снова.',
+      message: order.status === 'canceled' ? 'Платёж отменён или истёк срок — можно попробовать снова.' : 'Платёж не прошёл — можно попробовать снова.',
       tone: 'info',
     });
+  };
+
+  // запасной способ: ключ на GGSEL
+  const buyKey = async (id: string, title: string) => {
+    setBusy(id);
+    try {
+      // после «ОК» — сразу на страницу активации ключа
+      if (await buyOnGGSEL(id, title, buyLinks, dialog)) navigate('/redeem');
+    } finally {
+      setBusy('');
+    }
   };
 
   return (
@@ -302,17 +315,21 @@ export function CoinPackagesSection({ isPro, onPaid }: { isPro: boolean; onPaid?
                 {busy === p.id ? <IconLoader2 size={13} className="animate-spin" /> : 'Купить'}
               </button>
             </div>
+            {onlinePayment && (
+              <button
+                onClick={() => buyKey(p.id, p.title)}
+                disabled={busy === p.id}
+                className="tl-term text-[13px] tl-muted hover:text-white mt-2 self-end disabled:opacity-50"
+              >
+                или ключом на GGSEL
+              </button>
+            )}
           </div>
         ))}
       </div>
 
       {paying && (
-        <PaymentModal
-          order={paying}
-          onPaid={handlePaid}
-          onFailed={handleFailed}
-          onClose={() => setPaying(null)}
-        />
+        <PaymentModal order={paying} onPaid={handlePaid} onFailed={handleFailed} onClose={() => setPaying(null)} />
       )}
     </section>
   );

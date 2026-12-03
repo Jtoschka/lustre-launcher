@@ -57,7 +57,12 @@ async function extractAppPayload(installerFile, stagingDir, sevenZip, exeName) {
 
 // Скрипт замены файлов: ждёт выхода лаунчера (и закрывает оставшиеся его процессы, в том числе
 // встроенный торрент-клиент), копирует новую версию поверх и запускает лаунчер. Результат пишет
-// в statusFile: при сбое лаунчер в следующий раз обновится обычным установщиком.
+// в statusFile: после двух сбоев подряд лаунчер переходит на обычный установщик (updater.cjs).
+// Одновременно работает только один скрипт (именованный мьютекс): второй, запущенный, пока первый
+// ещё копирует файлы, ничего не трогает и статус не пишет — раньше он копировал поверх уже
+// перезапущенного лаунчера, получал robocopy 11 и записывал «сбой».
+const APPLY_MUTEX = 'Local\\LustreSelfUpdate';
+
 function applyScript({ staging, installDir, pid, exeName, statusFile, logFile }) {
   const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
   return [
@@ -65,17 +70,28 @@ function applyScript({ staging, installDir, pid, exeName, statusFile, logFile })
     `$staging = ${q(staging)}; $dir = ${q(installDir)}; $exe = Join-Path $dir ${q(exeName)}`,
     `$status = ${q(statusFile)}; $log = ${q(logFile)}`,
     "Add-Content -Path $log -Value ((Get-Date).ToString('s') + ' старт')",
+    `$mtx = New-Object System.Threading.Mutex($false, ${q(APPLY_MUTEX)})`,
+    // мьютекс, брошенный упавшим скриптом, тоже наш
+    '$own = $false; try { $own = $mtx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $own = $true }',
+    "if (-not $own) { Add-Content -Path $log -Value ((Get-Date).ToString('s') + ' уже идёт другое обновление — выход'); exit }",
     `Wait-Process -Id ${Number(pid) || 0} -Timeout 60`,
     // процессы из папки лаунчера: окна Electron, торрент-клиент; без них файлы не заменить
-    "Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force",
-    'Start-Sleep -Seconds 1',
-    '& robocopy.exe $staging $dir /E /R:5 /W:2 /NFL /NDL /NP /NJH /NJS | Out-Null',
-    '$rc = $LASTEXITCODE',
-    'Add-Content -Path $log -Value ((Get-Date).ToString("s") + " robocopy " + $rc)',
+    // файл бывает занят ещё несколько секунд (антивирус проверяет новый exe, процесс не дозакрылся):
+    // при ошибке копирования (код 8 и выше) повторяем до трёх раз, каждый раз снова закрывая процессы.
+    // Иначе два таких сбоя подряд переводили лаунчер на установщик с запросом прав администратора
+    '$rc = 16',
+    'for ($try = 1; $try -le 3 -and $rc -ge 8; $try++) {',
+    "  Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force",
+    '  Start-Sleep -Seconds ($try * 2 - 1)',
+    '  & robocopy.exe $staging $dir /E /R:5 /W:2 /NFL /NDL /NP /NJH /NJS | Out-Null',
+    '  $rc = $LASTEXITCODE',
+    '  Add-Content -Path $log -Value ((Get-Date).ToString("s") + " robocopy " + $rc + " (попытка " + $try + ")")',
+    '}',
     // у robocopy 0–7 — успех (с разными оттенками), 8 и выше — ошибка
     'if ($rc -lt 8) { Set-Content -Path $status -Value "ok" -Encoding UTF8; Remove-Item -Recurse -Force $staging }',
     'else { Set-Content -Path $status -Value ("failed:" + $rc) -Encoding UTF8 }',
     'Start-Process -FilePath $exe -WorkingDirectory $dir',
+    '$mtx.ReleaseMutex()',
   ].join('\n');
 }
 

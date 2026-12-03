@@ -55,6 +55,8 @@ type CommunityListProps = {
   onDelete: (id: number) => void;
   onInvite: (community: Community) => void;
   onOpen: (community: Community) => void;
+  /** Непрочитанное в каналах по id сообщества */
+  unread?: Record<number, { unread: number; mentions: number }>;
   pageSize: number;
   onChangePageSize: (size: number) => void;
 };
@@ -105,6 +107,7 @@ export default function CommunityList(props: CommunityListProps) {
         onDelete={() => props.onDelete(c.ID)}
         onInvite={() => props.onInvite(c)}
         onOpen={() => props.onOpen(c)}
+        unread={props.unread?.[c.ID]}
       />
     );
   };

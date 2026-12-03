@@ -98,6 +98,12 @@ let localScreenStreamCache: MediaStream | null = null;
 let remoteAudio: HTMLAudioElement | null = null;
 let pendingIce: RTCIceCandidateInit[] = [];
 let ringTimeout: ReturnType<typeof setTimeout> | null = null;
+// Ждём ли подтверждения своего вызова (call.outgoing). Сервер шлёт его во все соединения
+// звонящего, и раньше любое из них переходило в «исходящий» — без таймера автоотмены, поэтому
+// гудок не замолкал: если звонок сбросили до подтверждения или начали с другого устройства.
+// 'cancelled' — вызов отправили, но уже сбросили: пришедшее подтверждение завершаем на сервере.
+let inviteState: { kind: 'none' | 'pending' | 'cancelled'; at: number } = { kind: 'none', at: 0 };
+const INVITE_CANCEL_TTL_MS = 20_000;
 // Запустить камеру сразу после установки соединения (когда пользователь принял видео-вызов).
 let pendingEnableVideo = false;
 // Защита от гонки повторных renegotiation.
@@ -241,6 +247,8 @@ function cleanupWebRTC() {
 }
 
 function resetCall() {
+  // свой вызов ещё не подтверждён сервером — подтверждение придёт позже, его надо будет сбросить
+  if (inviteState.kind === 'pending') inviteState = { kind: 'cancelled', at: Date.now() };
   cleanupWebRTC();
   setState({ status: 'idle', callId: null, peer: null, micMuted: false, videoEnabled: false, sharingScreen: false, remoteScreen: false, remoteVideo: false, startedAt: null, reconnecting: false, serverLost: false, peerReconnecting: false });
 }
@@ -723,6 +731,7 @@ export function startCall(peer: CallPeer, withVideo = false) {
   connectChat(); // на случай, если WS ещё не поднят
   if (withVideo) pendingEnableVideo = true;
   isCallCaller = true;
+  inviteState = { kind: 'pending', at: Date.now() };
   const sent = sendWS({ type: 'call.invite', target_user_id: peer.id, video: withVideo }, { queue: true });
   setState({ status: 'outgoing', peer, notice: null, videoEnabled: false, sharingScreen: false, remoteScreen: false, remoteVideo: false, reconnecting: false, serverLost: !sent, peerReconnecting: false });
   // автоотмена, если не ответили за 45 секунд
@@ -820,7 +829,17 @@ export function initCallManager() {
     switch (data.type) {
       case 'call.outgoing': {
         // подтверждение от сервера: звонок «звонит» у обеих сторон
-        setState({ status: 'outgoing', callId: data.call_id, peer: data.peer, notice: null, reconnecting: false, serverLost: false });
+        const invite = inviteState;
+        inviteState = { kind: 'none', at: 0 };
+        if (invite.kind === 'cancelled' && Date.now() - invite.at < INVITE_CANCEL_TTL_MS) {
+          // звонок сбросили раньше, чем сервер его подтвердил: завершаем, иначе у собеседника
+          // звонило бы до таймаута, а у нас снова включился бы гудок
+          sendWS({ type: 'call.end', call_id: data.call_id }, { queue: true });
+          break;
+        }
+        // не наш вызов (начат с другого устройства или окна) или уже не ждём его
+        if (invite.kind !== 'pending' || state.status !== 'outgoing') break;
+        setState({ callId: data.call_id, peer: data.peer || state.peer, notice: null, reconnecting: false, serverLost: false });
         break;
       }
 
@@ -970,6 +989,7 @@ export function initCallManager() {
         if (state.status !== 'idle' && state.status !== 'outgoing') return;
         setState({ notice: data.reason || 'Пользователь принимает звонки только от друзей' });
         resetCall();
+        inviteState = { kind: 'none', at: 0 }; // звонок на сервере не создан — подтверждения не будет
         break;
       }
 
@@ -989,6 +1009,7 @@ export function initCallManager() {
         if (state.status === 'outgoing' && (state.peer?.id === data.target_user_id || (data.call_id && state.callId === data.call_id))) {
           setState({ notice: `${state.peer?.display_name || state.peer?.username || 'Пользователь'} сейчас занят` });
           resetCall();
+          if (!data.call_id) inviteState = { kind: 'none', at: 0 }; // сервер отказал до создания звонка
         }
         break;
       }

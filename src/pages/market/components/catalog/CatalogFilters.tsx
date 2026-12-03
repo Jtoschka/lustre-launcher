@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useLayoutEffect, useRef, type CSSProperti
 import { createPortal } from 'react-dom';
 import { Search, ChevronDown, X } from 'lucide-react';
 import { AGE_RATINGS } from '../../constants';
-import { KIND_OPTIONS, RU_OPTIONS, SOURCE_LABEL, YEAR_OPTIONS, type ExtraFilters } from './extraFilters';
+import { RU_OPTIONS, SOURCE_LABEL, YEAR_OPTIONS, type ExtraFilters } from './extraFilters';
 import Select, { SELECT_BUTTON, SELECT_BUTTON_IDLE, SELECT_BUTTON_OPEN, SELECT_PANEL } from '../../../../components/ui/Select';
 import DeveloperInput from './DeveloperInput';
 
@@ -193,12 +193,6 @@ const CatalogFilters = ({
             ))}
           </div>
         </div>
-
-        {/* Обычные / NSFW (NSFW скрыт настройкой «Скрывать 18+» — тогда и выбирать нечего) */}
-        {extra && !hideAdult && <div>
-          <span className={LABEL}>Тип игр</span>
-          <ChipGroup options={KIND_OPTIONS} value={extra.kind} onChange={(kind) => onChangeExtra({ kind })} />
-        </div>}
 
         {/* Год выхода */}
         {extra && <div>

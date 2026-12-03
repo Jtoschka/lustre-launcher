@@ -5,9 +5,10 @@
 // вызывающий код продолжает работать на старом P2P-движке.
 
 import api from './index';
-import { getVoicePrefs, applyOutputVolumeToElement, releaseOutputBoost, setOutputBoostSink } from './voicePrefs';
+import { getVoicePrefs, applyOutputVolumeToElement, releaseOutputBoost, setOutputBoostSink, pushVoiceLog } from './voicePrefs';
 import { createMicPipeline, captureKeyOf, type MicPipeline } from './micPipeline';
 import { getPreset, getShareAudio } from './mediaQuality';
+import { SHARE_TICK_MS, commitShareStep, decideShareStep, newShareAdaptState, shareScales, type ShareAdaptState } from './shareAdapt';
 import { cachedStream } from '../utils/streamCache';
 
 type LK = typeof import('livekit-client');
@@ -715,10 +716,144 @@ export async function setScreenShareEnabled(on: boolean): Promise<boolean> {
         degradationPreference: 'maintain-resolution',
       },
     );
+    if (on) startShareAdapt(); else stopShareAdapt();
     return true;
   } catch {
     return false;
   }
+}
+
+// --- Демонстрация на слабом канале: ступени разрешения (логика — shareAdapt.ts) + статистика для стримера ---
+
+export interface ShareStats {
+  /** Разрешение, которое реально уходит зрителям */
+  width: number;
+  height: number;
+  fps: number;
+  kbps: number;
+  /** Оценка доступной отдачи (браузер), кбит/с; null — неизвестно */
+  availKbps: number | null;
+  /** Ступень: 0 — полное качество пресета, дальше ниже */
+  step: number;
+  /** Качество сейчас ограничивает сеть стримера */
+  limited: boolean;
+}
+
+let shareTimer: ReturnType<typeof setInterval> | null = null;
+let shareStats: ShareStats | null = null;
+const shareStatsListeners = new Set<() => void>();
+let shareTrackSid = '';
+let shareState: ShareAdaptState = newShareAdaptState(0);
+let sharePrev: { t: number; bytes: number; frames: number } | null = null;
+let shareBusy = false;
+
+function shareStatsChanged(next: ShareStats | null) {
+  shareStats = next;
+  shareStatsListeners.forEach((l) => l());
+}
+
+function resetShareAdapt() {
+  shareTrackSid = '';
+  shareState = newShareAdaptState(Date.now());
+  sharePrev = null;
+}
+
+function startShareAdapt() {
+  stopShareAdapt();
+  resetShareAdapt();
+  shareTimer = setInterval(() => { void shareTick(); }, SHARE_TICK_MS);
+}
+
+function stopShareAdapt() {
+  if (shareTimer) { clearInterval(shareTimer); shareTimer = null; }
+  if (shareStats) shareStatsChanged(null);
+}
+
+async function applyShareScale(sender: RTCRtpSender, scale: number) {
+  const params = sender.getParameters();
+  if (!params.encodings?.length) return;
+  params.encodings.forEach((e) => { e.scaleResolutionDownBy = scale; });
+  await sender.setParameters(params);
+}
+
+async function shareTick() {
+  if (shareBusy) return;
+  shareBusy = true;
+  try { await shareTickInner(); } finally { shareBusy = false; }
+}
+
+async function shareTickInner() {
+  const r = room;
+  const mod = lk;
+  if (!r || !mod) { stopShareAdapt(); return; }
+  const pub = r.localParticipant.getTrackPublication(mod.Track.Source.ScreenShare);
+  const sender = (pub?.track as unknown as { sender?: RTCRtpSender } | undefined)?.sender;
+  if (!pub || !sender) { if (!r.localParticipant.isScreenShareEnabled) stopShareAdapt(); return; }
+
+  // новый трек (смена источника/качества) — начинаем с полного качества
+  const sid = pub.trackSid || '';
+  if (sid !== shareTrackSid) { resetShareAdapt(); shareTrackSid = sid; }
+
+  let out: any = null;
+  let selectedPair = '';
+  let nominatedAvail: number | null = null;
+  const pairs = new Map<string, number>();
+  try {
+    (await sender.getStats()).forEach((s: any) => {
+      if (s.type === 'outbound-rtp' && s.kind === 'video') out = s;
+      else if (s.type === 'transport' && s.selectedCandidatePairId) selectedPair = s.selectedCandidatePairId;
+      else if (s.type === 'candidate-pair' && typeof s.availableOutgoingBitrate === 'number') {
+        pairs.set(s.id, s.availableOutgoingBitrate);
+        if (s.nominated && s.state === 'succeeded') nominatedAvail = s.availableOutgoingBitrate;
+      }
+    });
+  } catch { return; }
+  if (!out) return;
+  const availBps = selectedPair && pairs.has(selectedPair) ? pairs.get(selectedPair)! : nominatedAvail;
+
+  const t = Number(out.timestamp) || Date.now();
+  const cur = { t, bytes: Number(out.bytesSent) || 0, frames: Number(out.framesEncoded) || 0 };
+  const prev = sharePrev;
+  sharePrev = cur;
+  if (!prev || t <= prev.t) return;
+  const dt = (t - prev.t) / 1000;
+  const sample = {
+    fps: Math.max(0, (cur.frames - prev.frames) / dt),
+    kbps: Math.max(0, ((cur.bytes - prev.bytes) * 8) / dt / 1000),
+    availKbps: availBps != null ? availBps / 1000 : null,
+  };
+
+  const preset = getPreset();
+  const now = Date.now();
+  const { next, limited } = decideShareStep(shareState, sample, preset, now);
+  if (next != null) {
+    try {
+      await applyShareScale(sender, shareScales(preset)[next]);
+      pushVoiceLog(`screen share: ${Math.round(sample.kbps)} kbps, ${sample.fps.toFixed(1)} fps, avail ${sample.availKbps != null ? Math.round(sample.availKbps) : '?'} kbps → step ${next}`);
+      commitShareStep(shareState, next, now);
+    } catch { /* sender закрыт — следующий тик разберётся */ }
+  }
+
+  shareStatsChanged({
+    width: Number(out.frameWidth) || 0,
+    height: Number(out.frameHeight) || 0,
+    fps: Math.round(sample.fps),
+    kbps: Math.round(sample.kbps),
+    availKbps: sample.availKbps != null ? Math.round(sample.availKbps) : null,
+    step: shareState.step,
+    // снижённая ступень — тоже признак слабой сети, даже если сейчас кадры держатся
+    limited: limited || shareState.step > 0,
+  });
+}
+
+/** Статистика своей демонстрации (null — не транслируем или ещё нет данных). */
+export function getShareStats(): ShareStats | null {
+  return shareStats;
+}
+
+export function subscribeShareStats(cb: () => void): () => void {
+  shareStatsListeners.add(cb);
+  return () => { shareStatsListeners.delete(cb); };
 }
 
 /** Перезапуск активной демонстрации (смена источника/звука) без потери окна. */
@@ -748,6 +883,7 @@ export function isScreenSharing(): boolean {
 export async function disconnectRoom() {
   manualDisconnect = true;
   clearReconnectTimer();
+  stopShareAdapt();
   reconnectAttempts = 0;
   if (connTimer) { clearTimeout(connTimer); connTimer = null; }
   const r = room;

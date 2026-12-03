@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { IconChevronLeft, IconMessage2, IconPhoto, IconPlus } from '@tabler/icons-react';
-import { LogIn, Volume2 } from 'lucide-react';
+import { IconBook, IconBrush, IconChevronLeft, IconDoorExit, IconMessage2, IconPhoto, IconPlus, IconUserPlus } from '@tabler/icons-react';
+import { LogIn, MessagesSquare, Users } from 'lucide-react';
 import {
   addCommunityImage, createCommunityPost, deleteCommunityImage, deleteCommunityPost,
-  getCommunity, getCommunityImages, getCommunityPosts,
-  type Community, type CommunityImage, type CommunityPost,
+  getCommunity, getCommunityImages, getCommunityPosts, joinCommunity, leaveCommunity,
+  getCommunityArtworks, getCommunityGuides, deleteCommunityArtwork, deleteCommunityGuide,
+  type Community, type CommunityImage, type CommunityPost, type CommunityArtwork, type CommunityGuide,
 } from '../../api/community';
 import ImageUpload from '../../components/ImageUpload';
 import { useDialog } from '../../components/Dialogs';
@@ -13,12 +14,19 @@ import { useAuth } from '../../context/AuthContext';
 import { useAdultGate } from '../../components/AdultGate/AdultGate';
 import CommunityVoiceSection from '../../components/voice/CommunityVoiceSection';
 import { useVoice } from '../../components/voice/useVoice';
+import { communityUnreadTotal, refreshChannels } from '../../api/voiceChannel';
+import CommunityMembersSection from './components/CommunityMembersSection';
 import { canModerate } from '../../utils/roles';
 import type { Tab } from './types';
 import CommunityDetailHero from './components/CommunityDetailHero';
 import CommunityImageCard from './components/CommunityImageCard';
 import PostCard from './components/PostCard';
 import DiscussionComposer from './components/DiscussionComposer';
+import JoinPrompt from './components/JoinPrompt';
+import ArtworksSection from './components/ArtworksSection';
+import GuidesSection from './components/GuidesSection';
+
+const TABS_FROM_NAV: Tab[] = ['images', 'art', 'guides', 'discussions', 'voice', 'members'];
 
 type NavState = { tab?: Tab; channelId?: number } | null;
 const errorText = (err: any, fallback: string): string => err?.response?.data?.error || fallback;
@@ -37,10 +45,13 @@ function LoginPrompt({ text, onLogin, boxed = false }: { text: string; onLogin: 
 }
 
 /** Галерея: загрузка новых изображений (для тех, кто может публиковать) и сетка карточек */
-function Gallery({ images, canPost, guest, uploadKey, canDelete, onAdd, onDelete, onLogin }: {
+function Gallery({ communityId, images, canPost, guest, joinPrompt, uploadKey, canDelete, onAdd, onDelete, onLogin }: {
+  communityId: number;
   images: CommunityImage[];
   canPost: boolean;
   guest: boolean;
+  /** вошёл, но не участник — вместо загрузки призыв вступить */
+  joinPrompt?: ReactNode;
   uploadKey: number;
   canDelete: (img: CommunityImage) => boolean;
   onAdd: (url: string) => void;
@@ -52,10 +63,11 @@ function Gallery({ images, canPost, guest, uploadKey, canDelete, onAdd, onDelete
       {canPost && (
         <div className="tl-panel p-4">
           {/* key сбрасывает поле загрузки после каждой картинки */}
-          <ImageUpload key={uploadKey} folder="communities" label="Добавить изображение" onUpload={onAdd} />
+          <ImageUpload key={uploadKey} folder="communities" communityId={communityId} communityKind="images" label="Добавить изображение" onUpload={onAdd} />
         </div>
       )}
       {guest && <LoginPrompt boxed text="Войдите, чтобы добавлять изображения" onLogin={onLogin} />}
+      {joinPrompt}
       {images.map((img) => (
         <CommunityImageCard key={img.ID} image={img} canDelete={canDelete(img)} onDelete={() => onDelete(img.ID)} />
       ))}
@@ -114,11 +126,16 @@ export default function CommunityDetailPage() {
 
   const [community, setCommunity] = useState<Community | null>(null);
   const [isMember, setIsMember] = useState(false);
+  const [canManageCommunity, setCanManageCommunity] = useState(false);
+  const [banned, setBanned] = useState(false);
   const [images, setImages] = useState<CommunityImage[]>([]);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [artworks, setArtworks] = useState<CommunityArtwork[]>([]);
+  const [guides, setGuides] = useState<CommunityGuide[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading');
   const [uploadKey, setUploadKey] = useState(0);
-  const [tab, setTab] = useState<Tab>(nav?.tab === 'discussions' || nav?.tab === 'voice' ? nav.tab : 'images');
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>(nav?.tab && TABS_FROM_NAV.includes(nav.tab) ? nav.tab : 'images');
   const discussion = useNewDiscussion(communityId, (post) => setPosts((list) => [post, ...list]));
 
   // переход с плашки «Голосовая связь», когда страница уже открыта
@@ -133,13 +150,21 @@ export default function CommunityDetailPage() {
     if (!communityId) return;
     let alive = true;
     setStatus('loading');
-    Promise.all([getCommunity(communityId), getCommunityImages(communityId), getCommunityPosts(communityId)])
-      .then(([details, gallery, discussions]) => {
+    Promise.all([
+      getCommunity(communityId), getCommunityImages(communityId), getCommunityPosts(communityId),
+      getCommunityArtworks(communityId).catch(() => [] as CommunityArtwork[]),
+      getCommunityGuides(communityId).catch(() => [] as CommunityGuide[]),
+    ])
+      .then(([details, gallery, discussions, arts, guideList]) => {
         if (!alive) return;
         setCommunity(details.community);
         setIsMember(details.is_member);
+        setCanManageCommunity(!!details.can_manage);
+        setBanned(!!details.is_banned);
         setImages(gallery);
         setPosts(discussions);
+        setArtworks(arts);
+        setGuides(guideList);
         setStatus('ready');
       })
       .catch(() => alive && setStatus('missing'));
@@ -164,10 +189,11 @@ export default function CommunityDetailPage() {
 
   const login = () => navigate('/login');
   const owner = user?.id === community.creator_id;
-  // гость только читает; в приватном публикуют владелец и участники, в публичном — все вошедшие
-  const canPost = Boolean(user) && (owner || isMember || !community.is_private);
-  // чужой контент удаляют владелец сообщества и модераторы
-  const moderates = owner || canModerate(user?.role);
+  // гость только читает; публикуют владелец и участники — в публичное сообщество сначала вступают
+  const canPost = Boolean(user) && (owner || isMember);
+  const needJoin = Boolean(user) && !canPost;
+  // чужой контент удаляют владелец, модераторы сообщества и модераторы платформы
+  const moderates = owner || canManageCommunity || canModerate(user?.role);
   const mine = (authorId: number) => moderates || user?.id === authorId;
 
   const confirmDelete = (what: string) =>
@@ -186,6 +212,37 @@ export default function CommunityDetailPage() {
     }
   };
 
+  const join = async () => {
+    setJoinBusy(true);
+    try {
+      const res = await joinCommunity(communityId);
+      setIsMember(res.is_member);
+      setCommunity((c) => (c ? { ...c, members_count: res.members_count } : c));
+      void refreshChannels(communityId);
+    } catch (err) {
+      await fail('Не удалось вступить', err, 'Не удалось вступить в сообщество');
+    } finally {
+      setJoinBusy(false);
+    }
+  };
+
+  const leave = async () => {
+    const ok = await dialog.confirm({ title: 'Выйти из сообщества?', message: 'Публиковать и отвечать в нём можно будет снова после вступления.', confirmText: 'Выйти' });
+    if (!ok) return;
+    setJoinBusy(true);
+    try {
+      const res = await leaveCommunity(communityId);
+      setIsMember(res.is_member);
+      setCanManageCommunity(false);
+      setCommunity((c) => (c ? { ...c, members_count: res.members_count } : c));
+      void refreshChannels(communityId);
+    } catch (err) {
+      await fail('Не удалось выйти', err, 'Не удалось выйти из сообщества');
+    } finally {
+      setJoinBusy(false);
+    }
+  };
+
   const removeImage = async (imageId: number) => {
     if (!(await confirmDelete('изображение'))) return;
     try {
@@ -193,6 +250,26 @@ export default function CommunityDetailPage() {
       setImages((list) => list.filter((i) => i.ID !== imageId));
     } catch (err) {
       await fail('Не удалось удалить', err, 'Не удалось удалить изображение');
+    }
+  };
+
+  const removeArtwork = async (artId: number) => {
+    if (!(await confirmDelete('иллюстрацию'))) return;
+    try {
+      await deleteCommunityArtwork(artId);
+      setArtworks((list) => list.filter((a) => a.ID !== artId));
+    } catch (err) {
+      await fail('Не удалось удалить', err, 'Не удалось удалить иллюстрацию');
+    }
+  };
+
+  const removeGuide = async (guideId: number) => {
+    if (!(await confirmDelete('руководство'))) return;
+    try {
+      await deleteCommunityGuide(guideId);
+      setGuides((list) => list.filter((g) => g.ID !== guideId));
+    } catch (err) {
+      await fail('Не удалось удалить', err, 'Не удалось удалить руководство');
     }
   };
 
@@ -208,9 +285,14 @@ export default function CommunityDetailPage() {
 
   const tabs: { id: Tab; label: string; icon: ReactNode; count: number }[] = [
     { id: 'images', label: 'Изображения', icon: <IconPhoto size={15} />, count: images.length },
+    { id: 'art', label: 'Иллюстрации', icon: <IconBrush size={15} />, count: artworks.length },
+    { id: 'guides', label: 'Руководства', icon: <IconBook size={15} />, count: guides.length },
     { id: 'discussions', label: 'Обсуждения', icon: <IconMessage2 size={15} />, count: posts.length },
-    { id: 'voice', label: 'Голосовые каналы', icon: <Volume2 size={15} />, count: voice.communities[communityId]?.members.length ?? 0 },
+    { id: 'voice', label: 'Каналы', icon: <MessagesSquare size={15} />, count: voice.communities[communityId]?.members.length ?? 0 },
+    { id: 'members', label: 'Участники', icon: <Users size={15} />, count: community.members_count },
   ];
+  // непрочитанное в каналах — на вкладке (voice в зависимостях: пересчёт при изменении стора)
+  const channelUnread = voice.communities[communityId] ? communityUnreadTotal(communityId) : { unread: 0, mentions: 0 };
 
   const creator = community.creator;
 
@@ -228,36 +310,81 @@ export default function CommunityDetailPage() {
         community={community}
         creatorName={creator?.profile?.display_name || creator?.username || 'Игрок'}
         creatorAvatar={creator?.profile?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${community.creator_id}`}
+        action={!user || owner ? null : isMember ? (
+          <button type="button" onClick={() => void leave()} disabled={joinBusy} className="tl-btn ghost disabled:opacity-50"><IconDoorExit size={14} /> Вы участник · Выйти</button>
+        ) : (
+          <button type="button" onClick={() => void join()} disabled={joinBusy} className="tl-btn solid disabled:opacity-50"><IconUserPlus size={14} /> {joinBusy ? 'Вступаем…' : 'Вступить'}</button>
+        )}
       />
 
       <div className="tl-tabs mb-8">
         {tabs.map((t) => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)} className={`tl-tab ${tab === t.id ? 'active' : ''}`}>
             {t.icon} {t.label}
-            <span className="tl-term text-[14px] opacity-70">({t.count})</span>
+            {t.id === 'voice' && channelUnread.mentions > 0 ? (
+              <span className="tl-num text-[10px] px-1 bg-[#ff5b8a] text-black">@{channelUnread.mentions}</span>
+            ) : t.id === 'voice' && channelUnread.unread > 0 ? (
+              <span className="tl-num text-[10px] px-1 bg-white/15 text-white">{channelUnread.unread > 99 ? '99+' : channelUnread.unread}</span>
+            ) : (
+              <span className="tl-term text-[14px] opacity-70">({t.count})</span>
+            )}
           </button>
         ))}
       </div>
 
-      {tab === 'voice' && (user
-        ? <CommunityVoiceSection communityId={communityId} communityName={community.name} ownerId={community.creator_id} initialChannelId={nav?.channelId ?? null} />
+      {tab === 'voice' && banned && (
+        <div className="tl-panel p-14 text-center"><p className={MUTED_CAPS}>Вы забанены в этом сообществе — каналы недоступны</p></div>
+      )}
+      {tab === 'voice' && !banned && (user
+        // не участник публичного сообщества читает каналы, а писать и заходить в голос предлагаем после вступления
+        ? <CommunityVoiceSection communityId={communityId} communityName={community.name} ownerId={community.creator_id} initialChannelId={nav?.channelId ?? null} onJoin={needJoin ? () => void join() : undefined} />
         : (
           <div className="tl-panel p-14 text-center">
-            <p className={`${MUTED_CAPS} mb-4`}>Войдите, чтобы заходить в голосовые каналы</p>
+            <p className={`${MUTED_CAPS} mb-4`}>Войдите, чтобы читать каналы сообщества</p>
             <button type="button" onClick={login} className="tl-btn ghost"><LogIn size={14} /> Войти</button>
           </div>
         ))}
+      {tab === 'members' && <CommunityMembersSection communityId={communityId} />}
 
       {tab === 'images' && (
         <Gallery
+          communityId={communityId}
           images={images}
           canPost={canPost}
           guest={!user}
+          joinPrompt={needJoin ? <JoinPrompt boxed text="Вступите в сообщество, чтобы добавлять изображения" onJoin={() => void join()} busy={joinBusy} /> : null}
           uploadKey={uploadKey}
           canDelete={(img) => mine(img.author_id)}
           onAdd={(url) => void addImage(url)}
           onDelete={(id) => void removeImage(id)}
           onLogin={login}
+        />
+      )}
+
+      {tab === 'art' && (
+        <ArtworksSection
+          communityId={communityId}
+          artworks={artworks}
+          canPost={canPost}
+          prompt={!user
+            ? <LoginPrompt boxed text="Войдите, чтобы публиковать иллюстрации" onLogin={login} />
+            : needJoin ? <JoinPrompt boxed text="Вступите в сообщество, чтобы публиковать иллюстрации" onJoin={() => void join()} busy={joinBusy} /> : null}
+          canDelete={(a) => mine(a.author_id)}
+          onCreated={(a) => setArtworks((list) => [a, ...list])}
+          onDelete={(id) => void removeArtwork(id)}
+        />
+      )}
+
+      {tab === 'guides' && (
+        <GuidesSection
+          communityId={communityId}
+          guides={guides}
+          canPost={canPost}
+          prompt={!user
+            ? <LoginPrompt text="Войти, чтобы писать руководства" onLogin={login} />
+            : needJoin ? <JoinPrompt text="Вступите в сообщество, чтобы писать руководства" onJoin={() => void join()} busy={joinBusy} /> : null}
+          canDelete={(g) => mine(g.author_id)}
+          onDelete={(id) => void removeGuide(id)}
         />
       )}
 
@@ -267,6 +394,7 @@ export default function CommunityDetailPage() {
             <button type="button" onClick={() => discussion.setOpen(true)} className="tl-btn solid"><IconPlus size={15} /> Создать обсуждение</button>
           )}
           {!user && <LoginPrompt text="Войти, чтобы создать обсуждение" onLogin={login} />}
+          {needJoin && <JoinPrompt text="Вступите в сообщество, чтобы создавать обсуждения и отвечать в них" onJoin={() => void join()} busy={joinBusy} />}
 
           {discussion.open && (
             <DiscussionComposer

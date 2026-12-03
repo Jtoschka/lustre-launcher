@@ -45,8 +45,8 @@ function DriveCard({ d, active, system, disabled, onPick }: {
 
 /**
  * Первый запуск: где хранить игры. Игры занимают десятки гигабайт, а по умолчанию лаунчер
- * кладёт их в скрытую папку AppData на диске Windows. Предлагаем выбрать диск — лаунчер создаст
- * на нём Lustre\Games и Lustre\Downloads. Показывается один раз (storageSetupDone).
+ * кладёт их в Lustre\Games на диске Windows, а загрузки — в скрытую папку AppData. Предлагаем выбрать
+ * диск — лаунчер создаст на нём Lustre\Games и Lustre\Downloads. Показывается один раз (storageSetupDone).
  */
 export default function FirstRunStorageModal() {
   const [paths, setPaths] = useState<AppPaths | null>(null);
@@ -121,7 +121,7 @@ export default function FirstRunStorageModal() {
           </p>
           {drive === paths.systemDrive && !systemOnly && (
             <p className="tl-term text-[13px] text-amber-300">
-              На диске Windows игры лягут в скрытую папку AppData — её сложнее найти, и место на системном диске обычно заканчивается первым.
+              На диске Windows место обычно заканчивается первым, а загрузки лягут в скрытую папку AppData — её сложнее найти.
             </p>
           )}
         </div>

@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AuthLayout, FormHeader, PasswordInput, PrimaryButton, TextInput } from './ui'
 import api from '../../api'
+import { apiErrorMessage } from '../../api/errors'
 import { useCooldown } from '../../utils/useCooldown'
 
 type Step = 'email' | 'code' | 'done'
@@ -24,7 +25,7 @@ export default function ResetPassword() {
     if (err.response?.status === 429 && data?.retry_after) {
       cooldown.start(data.retry_after)
     }
-    return data?.error || fallback
+    return apiErrorMessage(err, fallback)
   }
 
   async function sendCode(event?: FormEvent) {

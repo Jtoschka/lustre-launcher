@@ -6,6 +6,8 @@ import type { EditProfileForm, Showcase } from '../constants';
 import { useProLimits } from '../../../api/proLimits';
 import { useProUpgradeDialog } from '../../../components/ProUpgradeDialog';
 import Select from '../../../components/ui/Select';
+import ImageUpload from '../../../components/ImageUpload';
+import { useAuth } from '../../../context/AuthContext';
 
 type ShowcaseSectionProps = {
   formData: EditProfileForm;
@@ -16,10 +18,23 @@ const TYPE_OPTIONS = [
   { value: 'achievements', label: 'Редкие достижения' },
   { value: 'text', label: 'Своё текстовое поле' },
   { value: 'fav_game', label: 'Любимая игра' },
+  // Витрины Lustre Pro: видны всем в списке, без подписки выбор предлагает Pro
+  { value: 'pro_stats', label: 'Статистика игрока', badge: 'PRO' },
+  { value: 'pro_top', label: 'Топ игр по времени', badge: 'PRO' },
+  { value: 'pro_rare', label: 'Редчайшие достижения Steam', badge: 'PRO' },
+  { value: 'pro_image', label: 'Своя картинка или скриншот', badge: 'PRO' },
 ];
+
+const PRO_TYPES: Record<string, string> = {
+  pro_stats: 'Статистика игрока: всего часов в играх, за неделю, сколько игр запущено и достижений.',
+  pro_top: 'Топ игр по времени: где вы провели больше всего часов и что любите сейчас.',
+  pro_rare: 'Редчайшие достижения Steam: ваши самые редкие достижения с процентом игроков, у которых они есть.',
+  pro_image: 'Своя картинка: скриншот, арт или GIF прямо в профиле.',
+};
 
 export default function ShowcaseSection({ formData, setFormData }: ShowcaseSectionProps) {
   const { showcases: maxShowcases, is_pro: isPro } = useProLimits();
+  const { user } = useAuth();
   const offerPro = useProUpgradeDialog();
   const showcases = formData.showcases || [];
   const [library, setLibrary] = useState<any[]>([]);
@@ -36,6 +51,15 @@ export default function ShowcaseSection({ formData, setFormData }: ShowcaseSecti
       .catch(() => setLibrary([]))
       .finally(() => setLoadingLibrary(false));
   }, [hasFavGame]);
+
+  // выбор типа: Pro-витрина без подписки — предложение Pro, тип не меняется
+  const pickType = (index: number, type: string) => {
+    if (PRO_TYPES[type] && !isPro) {
+      void offerPro({ title: 'Витрина Lustre Pro', message: `${PRO_TYPES[type]} Такие витрины — часть подписки Lustre Pro.` });
+      return;
+    }
+    update(index, { type, data: '' });
+  };
 
   const update = (index: number, patch: Partial<Showcase>) => {
     const next = showcases.map((s, i) => (i === index ? { ...s, ...patch } : s));
@@ -92,7 +116,7 @@ export default function ShowcaseSection({ formData, setFormData }: ShowcaseSecti
                   </span>
                   <Select
                     value={item.type}
-                    onChange={(v) => update(index, { type: String(v), data: '' })}
+                    onChange={(v) => pickType(index, String(v))}
                     className="flex-1 min-w-[220px]"
                     buttonClassName="px-4 py-2.5 text-[10px]"
                     options={TYPE_OPTIONS}
@@ -105,6 +129,26 @@ export default function ShowcaseSection({ formData, setFormData }: ShowcaseSecti
                     <IconTrash size={15} />
                   </button>
                 </div>
+
+                {/* Pro-витрины с данными из статистики — настраивать нечего */}
+                {PRO_TYPES[item.type] && item.type !== 'pro_image' && (
+                  <p className="tl-term text-[15px] tl-muted leading-relaxed">{PRO_TYPES[item.type]} Заполняется автоматически.</p>
+                )}
+
+                {/* Pro: своя картинка */}
+                {item.type === 'pro_image' && user && (
+                  <ImageUpload
+                    folder="showcase"
+                    userId={user.id}
+                    currentUrl={item.data}
+                    onUpload={(url) => update(index, { data: url })}
+                    onRemove={() => update(index, { data: '' })}
+                    label="Картинка витрины"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    maxSizeMB={25}
+                    hint="PNG, JPG, WebP или GIF до 25 МБ"
+                  />
+                )}
 
                 {/* Текстовое поле */}
                 {item.type === 'text' && (

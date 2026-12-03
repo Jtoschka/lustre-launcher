@@ -1,4 +1,5 @@
-import ProBadge, { PRO_NICK_CLASS } from '../ProBadge';
+import ProBadge from '../ProBadge';
+import { proNick } from '../../utils/proNick';
 import { Trash2 } from 'lucide-react';
 import type { Comment } from './types';
 import { UserAvatarHover } from '../UserAvatarHover';
@@ -52,7 +53,7 @@ export const CommentItem = ({ comment, canDelete, onDelete }: CommentItemProps) 
           <div className="flex items-center gap-2 mb-1 flex-wrap">
             <span className="text-[11px] font-bold text-pearl/60 flex items-center gap-1.5">
               {profile?.is_pro && <ProBadge />}
-              <UserLink username={comment.author?.username} hoverCard={false} className={profile?.is_pro ? PRO_NICK_CLASS : 'hover:text-white'}>
+              <UserLink username={comment.author?.username} hoverCard={false} {...proNick(profile, 'hover:text-white')}>
                 {profile?.display_name || comment.author?.username || 'Аноним'}
               </UserLink>
               {profile?.verified && <VerifiedBadge size={12} />}

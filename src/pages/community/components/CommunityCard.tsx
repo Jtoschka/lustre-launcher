@@ -15,6 +15,8 @@ type CommunityCardItemProps = {
   onOpen: () => void;
   /** Крупная карточка «Сообщество дня» */
   featured?: boolean;
+  /** Непрочитанное в каналах сообщества */
+  unread?: { unread: number; mentions: number };
 };
 
 /** Кнопка действия на обложке */
@@ -37,7 +39,7 @@ function CoverAction({ title, hover, onClick, children }: { title: string; hover
 }
 
 /** Карточка сообщества: обложка с форматом/игрой, название, описание, создатель и участники. */
-export function CommunityCardItem({ community: c, isOwner, canDelete, onDelete, onInvite, onOpen, featured = false }: CommunityCardItemProps) {
+export function CommunityCardItem({ community: c, isOwner, canDelete, onDelete, onInvite, onOpen, featured = false, unread }: CommunityCardItemProps) {
   const fmt = formatOf(c);
   const cover = c.cover_url || c.game?.header_image || c.game?.banner_url;
   const creator = c.creator?.profile?.display_name || c.creator?.username || 'Игрок';
@@ -62,6 +64,14 @@ export function CommunityCardItem({ community: c, isOwner, canDelete, onDelete, 
           <span className="inline-flex items-center gap-1 border border-white/15 bg-black/70 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white backdrop-blur">
             <fmt.Icon size={12} className={fmt.tone} /> {c.game?.title || fmt.label}
           </span>
+          {unread && (unread.mentions > 0 || unread.unread > 0) && (
+            <span
+              title={unread.mentions ? `Упоминаний: ${unread.mentions}` : `Непрочитанных сообщений: ${unread.unread}`}
+              className={`inline-flex items-center px-2 py-1 text-[10px] font-bold tracking-wider ${unread.mentions ? 'bg-[#ff5b8a] text-black' : 'bg-white/85 text-black'}`}
+            >
+              {unread.mentions ? `@${unread.mentions}` : unread.unread > 99 ? '99+' : unread.unread}
+            </span>
+          )}
           {c.is_private && (
             <span className="inline-flex items-center gap-1 border border-violet/40 bg-black/70 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-violet backdrop-blur">
               <IconLock size={11} /> Приватное

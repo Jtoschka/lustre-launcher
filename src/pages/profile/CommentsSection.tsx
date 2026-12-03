@@ -3,7 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../components/Dialogs';
 import { IconSend, IconTrash, IconHeart, IconHeartFilled, IconCornerDownRight, IconX } from '@tabler/icons-react';
 import { UserAvatarHover } from '../../components/UserAvatarHover';
-import ProBadge, { PRO_NICK_CLASS } from '../../components/ProBadge';
+import ProBadge from '../../components/ProBadge';
+import { proNick } from '../../utils/proNick';
 import CharCounter from '../../components/CharCounter';
 import VerifiedBadge from '../../components/VerifiedBadge';
 import {
@@ -106,7 +107,7 @@ export default function CommentsSection({ profileId, canDelete = false }: { prof
         <div className="flex items-center justify-between mb-1 gap-2">
           <span className="font-bold text-white text-sm flex items-center gap-2 min-w-0">
             {c.author?.profile?.is_pro && <ProBadge />}
-            <span className={`truncate ${c.author?.profile?.is_pro ? PRO_NICK_CLASS : ''}`}>
+            <span className={`truncate ${proNick(c.author?.profile).className}`} style={proNick(c.author?.profile).style}>
               {c.author?.profile?.display_name || c.author?.username}
             </span>
             {c.author?.profile?.verified && <VerifiedBadge size={12} />}
@@ -151,7 +152,7 @@ export default function CommentsSection({ profileId, canDelete = false }: { prof
   );
 
   return (
-    <div className="flex flex-col lg:flex-row items-start gap-8 mt-10 w-full">
+    <div className="flex w-full flex-col items-start gap-8 lg:flex-row">
       <div className="tl-panel flex-1 w-full min-w-0 p-6">
         <div className="flex justify-between items-center mb-6 border-b border-[var(--line)] pb-4">
           <h2 className="tl-head text-[13px] font-bold text-white flex items-center gap-3">
@@ -162,21 +163,27 @@ export default function CommentsSection({ profileId, canDelete = false }: { prof
 
         <div className="flex gap-4 mb-8">
           <img src={user?.profile?.avatar_url} className="h-10 w-10 border border-[var(--line-2)] shrink-0" alt="" />
-          <div className="flex-1 relative">
+          <div className="min-w-0 flex-1">
             <textarea maxLength={1000}
               placeholder="Добавить комментарий..."
+              aria-label="Комментарий на стене"
               className="tl-field resize-none h-24"
               value={newComment}
               onChange={e => setNewComment(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) handleSubmit(); }}
             />
-            <CharCounter value={newComment} max={1000} />
-            <button
-              disabled={isLoading}
-              onClick={handleSubmit}
-              className="absolute bottom-3 right-3 bg-accent p-2 text-[#0b0210] hover:bg-[#ff4f9e] transition-colors disabled:opacity-50 cursor-pointer"
-            >
-              <IconSend size={18} />
-            </button>
+            {/* счётчик и кнопка — строкой под полем: кнопка поверх поля залезала на края и на счётчик */}
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <CharCounter value={newComment} max={1000} className="!mt-0" />
+              <button
+                disabled={isLoading || !newComment.trim()}
+                onClick={handleSubmit}
+                title="Отправить (Ctrl+Enter)"
+                className="tl-btn solid ml-auto shrink-0 disabled:opacity-50"
+              >
+                <IconSend size={14} /> Отправить
+              </button>
+            </div>
           </div>
         </div>
 

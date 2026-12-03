@@ -9,7 +9,7 @@ import type { SortKey } from './types';
 import { compileQuery, scoreGame } from '../../utils/gameSearch';
 import {
   containerVariantsFor, AGE_ORDER, CONTENT_TAG_MAP, releaseTime, titleCollator,
-  STORE_VIEW_KEY, STORE_FROM_GAME_KEY, readSavedView, markLeavingToGame,
+  STORE_VIEW_KEY, STORE_FROM_GAME_KEY, readSavedView, markLeavingToGame, SORT_OPTIONS,
 } from './constants';
 import CatalogFilters from './components/catalog/CatalogFilters';
 import CatalogToolbar from './components/catalog/CatalogToolbar';
@@ -17,7 +17,8 @@ import CatalogPagination from '../../components/ui/Pagination';
 import GameCard from './components/catalog/GameCard';
 import GameHoverPreview from '../../components/GameHoverPreview';
 import StoreHero from './components/catalog/StoreHero';
-import { EMPTY_EXTRA, extraActive, extraChips, matchExtra, sourceKinds, type ExtraFilters } from './components/catalog/extraFilters';
+import { EMPTY_EXTRA, extraActive, extraChips, matchExtra, sourceKinds, type ExtraFilters, type GameKind, readSavedKind, saveKind } from './components/catalog/extraFilters';
+import CatalogKindTabs from './components/catalog/CatalogKindTabs';
 
 type TagInfo = { name: string; category: string };
 
@@ -50,8 +51,20 @@ export const GameCatalog: React.FC = () => {
   const [selectedRating, setSelectedRating] = useState<string>(initial?.selectedRating ?? '');
   const [selectedTags, setSelectedTags] = useState<string[]>(initial?.selectedTags ?? []);
   const [selectedLang, setSelectedLang] = useState<string>(initial?.selectedLang ?? '');
-  const [sortBy, setSortBy] = useState<SortKey>(initial?.sortBy ?? 'added-new');
+  // ?sort=date-new — ссылки «Смотреть все» со страницы «О Lustre»; иначе — сохранённая сортировка
+  const urlSort = searchParams.get('sort') as SortKey | null;
+  const [sortBy, setSortBy] = useState<SortKey>(
+    urlSort && SORT_OPTIONS.some((o) => o.value === urlSort) ? urlSort : (initial?.sortBy ?? 'added-new'),
+  );
   const [extra, setExtra] = useState<ExtraFilters>({ ...EMPTY_EXTRA, ...(initial?.extra || {}) });
+  // Раздел каталога: все / обычные / NSFW. ?kind= из ссылок («Новинки 18+» на «О Lustre»),
+  // иначе — вид при возврате из игры, иначе — последний выбранный раздел
+  const urlKind = searchParams.get('kind');
+  const [kind, setKindState] = useState<GameKind>(() => {
+    if (urlKind === 'regular' || urlKind === 'adult') return urlKind;
+    const k = initial?.kind ?? initial?.extra?.kind;
+    return k === 'regular' || k === 'adult' || k === '' ? k : readSavedKind();
+  });
   const patchExtra = (patch: Partial<ExtraFilters>) => setExtra((f) => ({ ...f, ...patch }));
   // id игр из библиотеки — для «Скрыть игры из моей библиотеки» (грузим при включении)
   const [owned, setOwned] = useState<Set<number>>(new Set());
@@ -89,7 +102,7 @@ export const GameCatalog: React.FC = () => {
   // Зеркало view-state в ref: cleanup эффекта видит state первого рендера
   const viewRef = useRef<Record<string, any>>({});
   viewRef.current = {
-    page, searchQuery, selectedRating, selectedTags, selectedLang, sortBy, pageSize, view, extra,
+    page, searchQuery, selectedRating, selectedTags, selectedLang, sortBy, pageSize, view, extra, kind,
     savedAt: Date.now(),
   };
   useEffect(() => () => {
@@ -341,11 +354,31 @@ export const GameCatalog: React.FC = () => {
   // Игры 18+ скрыты, пока возраст не подтверждён: окно на входе в каталог закрывало
   // магазин новым посетителям и поисковикам. Подтверждение — по кнопке в плашке.
   const { confirmed: adultConfirmed, request: requestAdult } = useAdultConsent();
-  const filteredGames = useMemo(
+  const filteredGamesAll = useMemo(
     () => (adultConfirmed ? matchedGames : matchedGames.filter((g: any) => !g.is_adult)),
     [matchedGames, adultConfirmed],
   );
-  const hiddenAdult = matchedGames.length - filteredGames.length;
+  const hideAdultSetting = getHideAdult();
+  // «Скрывать 18+» в настройках: раздела NSFW нет, выбранный ранее показывает всё
+  const effKind: GameKind = hideAdultSetting && kind === 'adult' ? '' : kind;
+  const setKind = (k: GameKind) => {
+    setKindState(k);
+    saveKind(k);
+    setPage(1);
+    if (k === 'adult' && !adultConfirmed) requestAdult({ stay: true });
+  };
+  const adultMatched = useMemo(() => matchedGames.filter((g: any) => g.is_adult).length, [matchedGames]);
+  const kindCounts = {
+    '': adultConfirmed ? matchedGames.length : matchedGames.length - adultMatched,
+    regular: matchedGames.length - adultMatched,
+    adult: adultMatched,
+  };
+  const kindGames = useMemo(
+    () => (effKind ? filteredGamesAll.filter((g: any) => !!g.is_adult === (effKind === 'adult')) : filteredGamesAll),
+    [filteredGamesAll, effKind],
+  );
+  const hiddenAdult = effKind === 'regular' ? 0 : matchedGames.length - filteredGamesAll.length;
+  const filteredGames = kindGames;
 
   const loadedPages = Math.max(1, Math.ceil(filteredGames.length / pageSize));
   // Пока каталог догружается, номера страниц считаем по полному числу игр, а открытую страницу,
@@ -375,10 +408,10 @@ export const GameCatalog: React.FC = () => {
             <span className="tl-head text-[10px] font-bold uppercase tracking-[0.3em] text-accent">Загружаем каталог…</span>
             <span className="line" />
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {Array.from({ length: 6 }, (_, i) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
+            {Array.from({ length: 8 }, (_, i) => (
               <div key={i} className="border border-[var(--line)] bg-[var(--panel)] animate-in fade-in" style={{ animationDelay: `${i * 60}ms` }}>
-                <div className="fx-skel aspect-video" />
+                <div className="fx-skel aspect-[460/215]" />
                 <div className="p-3 flex flex-col gap-2">
                   <div className="fx-skel h-3 w-3/4" />
                   <div className="fx-skel h-3 w-1/2" />
@@ -412,6 +445,7 @@ export const GameCatalog: React.FC = () => {
   return (
     <>
     {/* Витрина — только на «чистом» каталоге: при поиске/фильтрах она мешает результатам */}
+    {!hideAdultSetting && <CatalogKindTabs value={effKind} counts={kindCounts} onChange={setKind} />}
     {!hasFilters && currentPage === 1 && <StoreHero games={filteredGames} onOpen={openGame} />}
     <div className="flex flex-col lg:flex-row gap-8 animate-in fade-in duration-700">
       <CatalogFilters
@@ -493,8 +527,8 @@ export const GameCatalog: React.FC = () => {
           variants={gridVariants}
           initial="hidden"
           animate="visible"
-          key={`${sortBy}-${selectedRating}-${selectedTags.join(',')}-${selectedLang}-${JSON.stringify(extra)}-${view}-${currentPage}-${pageSize}`}
-          className={view === 'grid' ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5' : 'flex flex-col gap-4'}
+          key={`${effKind}-${sortBy}-${selectedRating}-${selectedTags.join(',')}-${selectedLang}-${JSON.stringify(extra)}-${view}-${currentPage}-${pageSize}`}
+          className={view === 'grid' ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5' : 'flex flex-col gap-4'}
         >
           {pagedGames.length > 0 ? (
             pagedGames.map((game) => (
@@ -518,12 +552,16 @@ export const GameCatalog: React.FC = () => {
               ) : (
                 <>
                   <p className="tl-term text-[16px] text-[var(--muted)] uppercase tracking-[0.1em] mb-4">
-                    {games.length === 0 ? 'В каталоге пока нет игр' : 'Нет игр по вашим фильтрам'}
+                    {games.length === 0
+                      ? 'В каталоге пока нет игр'
+                      : effKind === 'adult' && !adultConfirmed
+                        ? 'Игры 18+ видны после подтверждения возраста'
+                        : 'Нет игр по вашим фильтрам'}
                   </p>
                   {hasFilters && (
                     <button type="button" onClick={clearFilters} className="tl-btn ghost">Сбросить все фильтры</button>
                   )}
-                  {!hasFilters && games.length > 0 && (
+                  {!hasFilters && games.length > 0 && !(effKind === 'adult' && !adultConfirmed) && (
                     <p className="tl-term text-[14px] text-[var(--muted-2)]">
                       Часть игр может быть скрыта фильтрами контента в настройках магазина.
                     </p>

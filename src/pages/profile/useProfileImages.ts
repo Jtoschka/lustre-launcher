@@ -28,6 +28,10 @@ export function useProfileImages(
   current: { avatar_url: string; banner_url: string },
   setFormData: Dispatch<SetStateAction<EditProfileForm>>,
   uploadLimitMB: number,
+  /** GIF (анимированные аватар и баннер) — с подпиской Lustre Pro; сервер проверяет то же */
+  allowGif = true,
+  /** без Pro упёрлись в его лимит (размер файла или GIF) — предложить подписку */
+  onNeedPro?: (reason: 'size' | 'gif') => void,
 ) {
   const [cropping, setCropping] = useState<Cropping | null>(null);
   const [uploading, setUploading] = useState<Record<ImageKind, boolean>>({ avatar: false, banner: false });
@@ -80,6 +84,12 @@ export function useProfileImages(
     }
     if (file.size > uploadLimitMB * 1024 * 1024) {
       setError(kind, `Файл больше ${uploadLimitMB} МБ`);
+      onNeedPro?.('size');
+      return;
+    }
+    if (file.type === 'image/gif' && !allowGif) {
+      setError(kind, 'GIF-аватар и GIF-баннер доступны с подпиской Lustre Pro');
+      onNeedPro?.('gif');
       return;
     }
     setError(kind, '');
@@ -91,7 +101,7 @@ export function useProfileImages(
     }
     originals.current[kind] = { file, url: '' };
     setCropping({ kind, src: URL.createObjectURL(file), revoke: true });
-  }, [uploadFile, uploadLimitMB]);
+  }, [uploadFile, uploadLimitMB, allowGif, onNeedPro]);
 
   /** «Изменить кадр» у текущего изображения */
   const recrop = useCallback((kind: ImageKind, currentUrl: string) => {

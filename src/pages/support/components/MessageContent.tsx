@@ -4,6 +4,7 @@
 // Картинки с чужих адресов встраивать нельзя: открытие обращения сотрудником выдавало бы его IP.
 
 import { useState } from 'react';
+import { IconDownload, IconFile } from '@tabler/icons-react';
 import ImageLightbox from '../../../components/ImageLightbox';
 
 const URL_RE = /https?:\/\/[^\s<>"']+/g;
@@ -19,9 +20,52 @@ function isTrustedImage(raw: string): boolean {
   }
 }
 
+// Файл-вложение сервер отдаёт строкой «📎 имя · размер: ссылка» (support_files.go)
+const FILE_RE = /📎 ([^\n]+?) · ([^\n:]+?): (https?:\/\/[^\s<>"']+)/g;
+
+function FileCard({ name, size, url }: { name: string; size: string; url: string }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      download={name}
+      title={`Скачать ${name}`}
+      className="my-1.5 flex w-fit max-w-full items-center gap-3 border border-[var(--line-2)] bg-black/20 px-3 py-2 no-underline hover:border-[var(--accent)] transition-colors"
+    >
+      <IconFile size={22} className="shrink-0 text-[var(--muted)]" />
+      <span className="min-w-0 text-left">
+        <span className="block truncate text-pearl/90">{name}</span>
+        <span className="block tl-term text-[13px] text-[var(--muted-2)]">{size}</span>
+      </span>
+      <IconDownload size={16} className="shrink-0 text-accent" />
+    </a>
+  );
+}
+
 export function MessageContent({ text }: { text: string }) {
   // картинка разворачивается поверх экрана, а не открывается ссылкой в новом окне
   const [open, setOpen] = useState<string | null>(null);
+  const out: React.ReactNode[] = [];
+  let pos = 0;
+  for (const f of text.matchAll(FILE_RE)) {
+    const start = f.index ?? 0;
+    out.push(<TextWithLinks key={`t${pos}`} text={text.slice(pos, start).replace(/\n$/, '')} onImage={setOpen} />);
+    out.push(<FileCard key={`f${start}`} name={f[1]} size={f[2]} url={f[3]} />);
+    pos = start + f[0].length;
+    if (text[pos] === '\n') pos += 1;
+  }
+  out.push(<TextWithLinks key={`t${pos}`} text={text.slice(pos)} onImage={setOpen} />);
+  return (
+    <>
+      {out}
+      {open && <ImageLightbox images={[open]} index={0} onIndex={() => {}} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function TextWithLinks({ text, onImage }: { text: string; onImage: (url: string) => void }) {
+  const setOpen = onImage;
   const parts: React.ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(URL_RE)) {
@@ -46,10 +90,5 @@ export function MessageContent({ text }: { text: string }) {
     last = start + url.length;
   }
   parts.push(text.slice(last));
-  return (
-    <>
-      {parts}
-      {open && <ImageLightbox images={[open]} index={0} onIndex={() => {}} onClose={() => setOpen(null)} />}
-    </>
-  );
+  return <>{parts}</>;
 }

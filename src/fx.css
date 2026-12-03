@@ -454,7 +454,7 @@
 .fx-scrolling main > * { pointer-events: none !important; }
 
 /* Карточки каталога вне экрана не отрисовываются (до 48 на странице) */
-.tl-gcard { content-visibility: auto; contain-intrinsic-size: auto 360px; }
+.tl-gcard { content-visibility: auto; contain-intrinsic-size: auto 340px; }
 
 /* Фильтр обложки при наведении перерисовывал картинку все 0.4 с перехода — оставляем только масштаб */
 .tl-gcard .thumb img { transition: transform .7s var(--fx-ease); }
@@ -476,3 +476,216 @@
   box-shadow: 0 0 0 1px var(--line-2), 0 30px 80px -20px rgb(0 0 0 / .9), 0 0 50px -10px rgb(var(--accent-rgb) / .6);
   will-change: left, top, width, height, opacity;
 }
+
+/* ============ Анимированные рамки Lustre Pro (components/avatarFrames.ts → animated) ============ */
+/* слой с градиентом крутится внутри рамки (у неё overflow: hidden), видно кольцо вокруг аватара */
+.pf-spin::before {
+  content: ''; position: absolute; inset: -50%;
+  background: var(--pf-bg);
+  animation: pf-spin 4s linear infinite;
+}
+.pf-spin.pf-fast::before { animation-duration: 2.2s; }
+@keyframes pf-spin { to { transform: rotate(1turn); } }
+.pf-hue { animation: pf-hue 6s linear infinite; }
+@keyframes pf-hue { to { filter: hue-rotate(360deg); } }
+.pf-flicker { animation: pf-flicker 2.6s ease-in-out infinite; }
+@keyframes pf-flicker { 0%,100% { filter: brightness(1); } 30% { filter: brightness(1.35); } 45% { filter: brightness(.85); } 70% { filter: brightness(1.2); } }
+.pf-glitch { animation: pf-glitch 3.2s steps(1) infinite; background-size: 200% 100% !important; }
+@keyframes pf-glitch { 0%,86%,100% { background-position: 0 0; filter: none; } 88% { background-position: 60% 0; filter: hue-rotate(90deg); } 92% { background-position: 20% 0; filter: hue-rotate(-60deg); } 95% { background-position: 100% 0; } }
+.pf-flow { background-size: 300% 100% !important; animation: pf-flow 3.5s linear infinite; }
+@keyframes pf-flow { to { background-position: 300% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .pf-spin::before, .pf-hue, .pf-flicker, .pf-glitch, .pf-flow { animation: none; }
+}
+/* минимальный уровень эффектов в настройках — рамки без движения */
+[data-fx-level="min"] .pf-spin::before, [data-fx-level="min"] .pf-hue, [data-fx-level="min"] .pf-flicker,
+[data-fx-level="min"] .pf-glitch, [data-fx-level="min"] .pf-flow { animation: none; }
+
+/* ============ Ник подписчика Pro со своим градиентом (utils/proNick.ts) ============ */
+.pro-nick-anim { background-size: 300% 100% !important; animation: pf-flow 4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .pro-nick-anim { animation: none; } }
+
+/* ============ Плашка Lustre Pro в шапке (components/NavProChip.tsx): глитч ============ */
+.nav-pro {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 14px;
+  font-family: var(--f-head, inherit); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .22em;
+  color: #fde68a; cursor: pointer;
+  border: 1px solid rgba(251, 191, 36, .75);
+  background:
+    linear-gradient(90deg, rgba(251, 191, 36, .22), rgba(255, 45, 143, .14) 50%, rgba(251, 191, 36, .22)) 0 0 / 200% 100%;
+  /* без clip-path: он срезал углы вместе с рамкой и прятал внешнее свечение */
+  border-radius: 2px;
+  box-shadow: 0 0 14px rgba(251, 191, 36, .35), inset 0 0 10px rgba(251, 191, 36, .12);
+  animation: nav-pro-flow 6s linear infinite, nav-pro-glow 2.8s ease-in-out infinite, nav-pro-jolt 5.2s steps(1) infinite;
+  transition: filter .2s, transform .2s;
+}
+/* наведение — сразу: обводка через outline (его анимации не трогают) и яркость без задержки */
+.nav-pro:hover {
+  filter: brightness(1.2) saturate(1.15);
+  outline: 1px solid rgba(253, 230, 138, .95); outline-offset: 2px;
+  transition: none;
+}
+.nav-pro:focus-visible { outline: 2px solid #fde68a; outline-offset: 2px; }
+.nav-pro:active { transform: scale(.97); }
+.nav-pro--offer { color: #fcd34d; border-color: rgba(251, 191, 36, .55); }
+
+/* блик, пробегающий по плашке */
+.nav-pro::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .35) 47%, rgba(255, 45, 143, .25) 53%, transparent 70%);
+  transform: translateX(-130%);
+  animation: nav-pro-shine 3.6s ease-in-out infinite;
+}
+/* HUD-уголки внутри рамки (вместо срезанных углов) */
+.nav-pro::before {
+  content: ''; position: absolute; inset: 2px; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(#fde68a, #fde68a) top left / 6px 1px no-repeat,
+    linear-gradient(#fde68a, #fde68a) top left / 1px 6px no-repeat,
+    linear-gradient(#ff2d8f, #ff2d8f) bottom right / 6px 1px no-repeat,
+    linear-gradient(#ff2d8f, #ff2d8f) bottom right / 1px 6px no-repeat;
+  opacity: .85;
+}
+/* бегущие строки развёртки */
+.nav-pro__scan {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: .35;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .35) 0 1px, transparent 1px 3px);
+  animation: nav-pro-scan 1.2s linear infinite;
+}
+.nav-pro__icon { filter: drop-shadow(0 0 4px rgba(251, 191, 36, .8)); animation: nav-pro-icon 5.2s steps(1) infinite; }
+
+/* текст: две цветные копии рвутся по срезам (как у .tl-big404, но мельче) */
+.nav-pro__text { position: relative; text-shadow: 0 0 8px rgba(251, 191, 36, .6); }
+.nav-pro__text::before, .nav-pro__text::after {
+  content: attr(data-text); position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none;
+}
+.nav-pro__text::before { color: #22d3ee; text-shadow: -1px 0 #22d3ee; clip-path: inset(0 0 58% 0); animation: nav-pro-gt 3.1s infinite linear alternate-reverse; }
+.nav-pro__text::after  { color: #ff2d8f; text-shadow: 1px 0 #ff2d8f; clip-path: inset(60% 0 0 0); animation: nav-pro-gb 3.7s infinite linear alternate-reverse; }
+/* при наведении — непрерывный глитч */
+.nav-pro:hover .nav-pro__text::before { animation-duration: .45s; }
+.nav-pro:hover .nav-pro__text::after  { animation-duration: .55s; }
+
+@keyframes nav-pro-flow { to { background-position: 200% 0; } }
+@keyframes nav-pro-glow {
+  0%, 100% { box-shadow: 0 0 12px rgba(251, 191, 36, .3), inset 0 0 10px rgba(251, 191, 36, .1); }
+  50% { box-shadow: 0 0 22px rgba(251, 191, 36, .55), 0 0 10px rgba(255, 45, 143, .35), inset 0 0 12px rgba(251, 191, 36, .2); }
+}
+@keyframes nav-pro-shine { 0%, 55% { transform: translateX(-130%); } 85%, 100% { transform: translateX(130%); } }
+@keyframes nav-pro-scan { to { background-position: 0 3px; } }
+/* короткий «рывок» всей плашки раз в ~5 с */
+@keyframes nav-pro-jolt {
+  /* только transform: filter в анимации перекрывал подсветку при наведении (она «опаздывала») */
+  0%, 89%, 100% { transform: translate(0, 0) skewX(0); }
+  90% { transform: translate(-2px, 0) skewX(-6deg); }
+  92% { transform: translate(2px, 1px) skewX(4deg); }
+  94% { transform: translate(-1px, -1px) skewX(0); }
+  96% { transform: translate(1px, 0); }
+}
+@keyframes nav-pro-icon { 0%, 89%, 100% { transform: none; opacity: 1; } 90% { transform: translateX(2px); opacity: .5; } 93% { transform: translateX(-2px); opacity: 1; } }
+@keyframes nav-pro-gt {
+  0%, 86%, 100% { transform: translate(0, 0); clip-path: inset(0 0 58% 0); }
+  88% { transform: translate(-3px, -1px); clip-path: inset(6% 0 48% 0); }
+  91% { transform: translate(3px, 1px); clip-path: inset(0 0 66% 0); }
+  94% { transform: translate(-2px, 0); clip-path: inset(10% 0 44% 0); }
+  97% { transform: translate(2px, -1px); clip-path: inset(0 0 60% 0); }
+}
+@keyframes nav-pro-gb {
+  0%, 84%, 100% { transform: translate(0, 0); clip-path: inset(60% 0 0 0); }
+  87% { transform: translate(3px, 1px); clip-path: inset(52% 0 6% 0); }
+  90% { transform: translate(-3px, -1px); clip-path: inset(66% 0 0 0); }
+  94% { transform: translate(2px, 1px); clip-path: inset(56% 0 8% 0); }
+  97% { transform: translate(-1px, 0); clip-path: inset(62% 0 0 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-pro, .nav-pro::after, .nav-pro__scan, .nav-pro__icon, .nav-pro__text::before, .nav-pro__text::after { animation: none; }
+  .nav-pro__text::before, .nav-pro__text::after { display: none; }
+}
+[data-fx-level="min"] .nav-pro, [data-fx-level="min"] .nav-pro::after, [data-fx-level="min"] .nav-pro__scan,
+[data-fx-level="min"] .nav-pro__icon, [data-fx-level="min"] .nav-pro__text::before, [data-fx-level="min"] .nav-pro__text::after { animation: none; }
+[data-fx-level="min"] .nav-pro__text::before, [data-fx-level="min"] .nav-pro__text::after { display: none; }
+/* окно лаунчера в фоне — анимации на паузе (как остальные эффекты, utils/windowIdle.ts) */
+[data-app-idle] .nav-pro, [data-app-idle] .nav-pro::after, [data-app-idle] .nav-pro__scan,
+[data-app-idle] .nav-pro__text::before, [data-app-idle] .nav-pro__text::after { animation-play-state: paused; }
+
+/* ============ Шапка профиля «досье» (pages/profile/components/ProfileHeader.tsx): строки развёртки ============ */
+.profile-scan {
+  pointer-events: none; opacity: .45;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .3) 0 1px, transparent 1px 4px);
+  animation: profile-scan .6s linear infinite;
+}
+@keyframes profile-scan { to { background-position: 0 4px; } }
+@media (prefers-reduced-motion: reduce) { .profile-scan { animation: none; } }
+[data-fx-level="min"] .profile-scan, [data-app-idle] .profile-scan { animation: none; }
+
+/* ============ Форма игры: подсветка блока при переходе из «Перед публикацией» (AddGamesPage) ============ */
+.form-flash { animation: form-flash 1.4s ease-out; }
+@keyframes form-flash {
+  0% { box-shadow: 0 0 0 2px rgb(var(--accent-rgb)), 0 0 24px rgb(var(--accent-rgb) / .55); }
+  100% { box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / 0), 0 0 0 rgb(var(--accent-rgb) / 0); }
+}
+@media (prefers-reduced-motion: reduce) { .form-flash { animation: none; outline: 2px solid rgb(var(--accent-rgb)); } }
+
+/* ============ «★ LUSTRE PRO» в шапке профиля (ProfileHeader.tsx) ============ */
+.dossier-pro {
+  position: relative; display: inline-flex; align-items: center; gap: 7px; overflow: hidden;
+  padding: 2px 8px 2px 6px;
+  /* пиксельный шрифт, как у плашки Pro в шапке, а не терминальный шрифт служебной строки */
+  font-family: var(--f-head); font-size: 12px; font-weight: 400; line-height: 1; letter-spacing: .2em;
+}
+/* блик, пробегающий по надписи */
+.dossier-pro::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .45) 50%, transparent 65%);
+  transform: translateX(-120%);
+  animation: dossier-pro-shine 4.2s ease-in-out infinite;
+}
+.dossier-pro__star {
+  display: inline-block; color: #fde68a;
+  text-shadow: 0 0 6px rgba(251, 191, 36, .9), 0 0 14px rgba(255, 45, 143, .55);
+  animation: dossier-pro-star 2.4s ease-in-out infinite;
+}
+/* перелив золота с розовым */
+.dossier-pro__text {
+  position: relative;
+  background: linear-gradient(90deg, #fbbf24, #fde68a, #ff7ab8, #fbbf24, #fde68a);
+  background-size: 300% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 6px rgba(251, 191, 36, .45));
+  animation: dossier-pro-flow 5s linear infinite;
+}
+/* редкий глитч: две цветные копии рвутся по срезам */
+.dossier-pro__text::before, .dossier-pro__text::after {
+  content: attr(data-text); position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  -webkit-background-clip: initial; background-clip: initial; background: none; pointer-events: none; opacity: 0;
+}
+.dossier-pro__text::before { color: #22d3ee; clip-path: inset(0 0 55% 0); animation: dossier-pro-gt 6s steps(1) infinite; }
+.dossier-pro__text::after  { color: #ff2d8f; clip-path: inset(55% 0 0 0); animation: dossier-pro-gb 6s steps(1) infinite; }
+
+@keyframes dossier-pro-flow { to { background-position: 300% 0; } }
+@keyframes dossier-pro-shine { 0%, 60% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+@keyframes dossier-pro-star {
+  0%, 100% { transform: scale(1) rotate(0deg); opacity: 1; }
+  25% { transform: scale(1.25) rotate(18deg); }
+  50% { transform: scale(.9) rotate(0deg); opacity: .7; }
+  75% { transform: scale(1.15) rotate(-14deg); opacity: 1; }
+}
+@keyframes dossier-pro-gt {
+  0%, 90%, 100% { opacity: 0; transform: none; }
+  91% { opacity: 1; transform: translate(-2px, -1px); clip-path: inset(5% 0 50% 0); }
+  94% { opacity: 1; transform: translate(2px, 0); clip-path: inset(0 0 62% 0); }
+  97% { opacity: 1; transform: translate(-1px, 1px); clip-path: inset(10% 0 45% 0); }
+}
+@keyframes dossier-pro-gb {
+  0%, 90%, 100% { opacity: 0; transform: none; }
+  92% { opacity: 1; transform: translate(2px, 1px); clip-path: inset(52% 0 4% 0); }
+  95% { opacity: 1; transform: translate(-2px, 0); clip-path: inset(60% 0 0 0); }
+  98% { opacity: 1; transform: translate(1px, -1px); clip-path: inset(56% 0 8% 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dossier-pro::after, .dossier-pro__star, .dossier-pro__text, .dossier-pro__text::before, .dossier-pro__text::after { animation: none; }
+}
+[data-fx-level="min"] .dossier-pro::after, [data-fx-level="min"] .dossier-pro__star, [data-fx-level="min"] .dossier-pro__text,
+[data-fx-level="min"] .dossier-pro__text::before, [data-fx-level="min"] .dossier-pro__text::after { animation: none; }
+[data-app-idle] .dossier-pro::after, [data-app-idle] .dossier-pro__star, [data-app-idle] .dossier-pro__text,
+[data-app-idle] .dossier-pro__text::before, [data-app-idle] .dossier-pro__text::after { animation-play-state: paused; }

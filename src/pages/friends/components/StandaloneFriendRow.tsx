@@ -1,5 +1,6 @@
 import { getPresence, presenceLabel } from '../../../api/presence';
 import GameMiniCover from '../../../components/GameMiniCover';
+import InviteToGameButton, { type InviteGame } from '../../../components/InviteToGameButton';
 
 /** Друг из /friends/list */
 export type FriendEntry = {
@@ -15,8 +16,11 @@ export type FriendEntry = {
 /** Цвет точки статуса: играет — розовый, отошёл — жёлтый, в сети — зелёный */
 const dotColor = (playing: boolean, away: boolean) => (playing ? 'bg-[var(--pink)]' : away ? 'bg-[#fbbf24]' : 'bg-[var(--green2)]');
 
-/** Строка друга в окне «Друзья»; клик (если задан onOpen) открывает чат с ним. */
-export const StandaloneFriendRow = ({ friend, onOpen }: { friend: FriendEntry; onOpen?: (userId: number) => void }) => {
+/**
+ * Строка друга в окне «Друзья»; клик (если задан onOpen) открывает чат с ним. Кнопка справа —
+ * «Пригласить в игру»: в оверлее — в текущую игру, в окне друзей — выбор из установленных.
+ */
+export const StandaloneFriendRow = ({ friend, onOpen, inviteGame }: { friend: FriendEntry; onOpen?: (userId: number) => void; inviteGame?: InviteGame | null }) => {
   const { id, username, profile } = friend.friend_details;
   const presence = getPresence(id);
   const online = !!presence;
@@ -40,6 +44,7 @@ export const StandaloneFriendRow = ({ friend, onOpen }: { friend: FriendEntry; o
         </span>
       </div>
       <GameMiniCover presence={presence} size="xs" clickable={false} />
+      <InviteToGameButton friendId={id} game={inviteGame} />
     </div>
   );
 };

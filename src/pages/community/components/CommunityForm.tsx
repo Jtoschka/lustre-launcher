@@ -144,6 +144,7 @@ export default function CommunityForm({ draft, onChange, games, themes, loading,
         <Panel>
           <ImageUpload
             folder="communities"
+            communityKind="covers"
             label="Обложка сообщества (необязательно)"
             currentUrl={draft.coverUrl}
             onUpload={(url) => onChange({ coverUrl: url })}

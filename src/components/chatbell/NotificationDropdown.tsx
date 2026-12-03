@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bell, Check, X, UserPlus, MessageSquare, MessageCircle, Gift, Mail, Megaphone } from 'lucide-react';
+import { Bell, Check, X, UserPlus, MessageSquare, MessageCircle, Gift, Mail, Megaphone, LifeBuoy, Inbox } from 'lucide-react';
+import type { SupportBell } from '../../api/support';
 import type { ImportantNews } from './useImportantNews';
 import type { ChatConversation } from '../../api/chat';
 import CaratIcon from '../icons/CaratIcon';
@@ -54,13 +55,23 @@ interface NotificationDropdownProps {
   /** Важные новости, которые ещё не открывали */
   importantNews?: ImportantNews[];
   onOpenNews?: (id: number) => void;
+  /** Ответы поддержки, которые ещё не открывали */
+  supportReplies?: SupportBell['replies'];
+  onOpenSupportReply?: (ticketId: number) => void;
+  /** Персоналу: обращений ждут ответа (и последние из них) */
+  supportAwaiting?: number;
+  supportAwaitingLatest?: NonNullable<SupportBell['awaiting_latest']>;
+  onOpenSupportManage?: (ticketId?: number) => void;
 }
+
+const ROW = 'w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/[0.04] transition-colors text-left cursor-pointer';
 
 export const NotificationDropdown = ({
   open, onClose, total, canMarkRead, bonusReady, needEmail, onBindEmail, onOpenCosmetics,
   requests, busyReq, onAcceptRequest, onDeclineRequest,
   unread, unreadConvs, onOpenChat, newComments, onOpenProfile,
   onMarkAllRead, extra, importantNews = [], onOpenNews,
+  supportReplies = [], onOpenSupportReply, supportAwaiting = 0, supportAwaitingLatest = [], onOpenSupportManage,
 }: NotificationDropdownProps) => (
   <AnimatePresence>
     {open && (
@@ -100,6 +111,46 @@ export const NotificationDropdown = ({
         )}
 
         {extra}
+
+        {/* Поддержка: персоналу — обращения без ответа */}
+        {supportAwaiting > 0 && (
+          <NotificationSection icon={<Inbox size={12} />} count={supportAwaiting} title="Обращения в поддержку">
+            {supportAwaitingLatest.map((t) => (
+              <NotificationRow key={t.ticket_id} onClick={() => { onClose(); onOpenSupportManage?.(t.ticket_id); }} className={ROW}>
+                <div className="w-8 h-8 bg-cyan/10 border border-cyan/30 flex items-center justify-center shrink-0 text-cyan">
+                  <Inbox size={14} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-pearl truncate" title={t.subject}>{t.subject}</p>
+                  <p className="text-[10px] text-pearl/60 truncate">{t.author ? `${t.author} ждёт ответа` : 'Ждёт ответа'}</p>
+                </div>
+              </NotificationRow>
+            ))}
+            {supportAwaiting > supportAwaitingLatest.length && (
+              <NotificationRow onClick={() => { onClose(); onOpenSupportManage?.(); }} className={ROW}>
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-pearl/70">Все обращения ({supportAwaiting})</p>
+              </NotificationRow>
+            )}
+          </NotificationSection>
+        )}
+
+        {/* Поддержка: ответы на мои обращения */}
+        {supportReplies.length > 0 && (
+          <NotificationSection icon={<LifeBuoy size={12} />} count={supportReplies.length} title="Поддержка">
+            {supportReplies.map((r) => (
+              <NotificationRow key={r.ticket_id} onClick={() => { onClose(); onOpenSupportReply?.(r.ticket_id); }} className={ROW}>
+                <div className="w-8 h-8 bg-accent/10 border border-accent/30 flex items-center justify-center shrink-0 text-accent">
+                  <LifeBuoy size={14} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-pearl truncate">Поддержка ответила</p>
+                  <p className="text-[10px] text-pearl/60 truncate" title={r.subject}>{r.subject}</p>
+                </div>
+                <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+              </NotificationRow>
+            ))}
+          </NotificationSection>
+        )}
 
         {/* Важные новости — сверху: о них оповещают всех */}
         {importantNews.length > 0 && (

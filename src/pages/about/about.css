@@ -92,40 +92,132 @@
 }
 .about-page .hero-chip .ico { color: var(--pink); }
 
-/* ---------- Hero: коллаж обложек ---------- */
-.about-page .hero-grid { display: grid; grid-template-columns: 1.2fr .8fr; gap: 30px; align-items: center; position: relative; z-index: 1; }
+/* ---------- Hero: обещание слева, карточка Lustre Pro справа ---------- */
+.about-page .hero-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); gap: 28px; align-items: stretch; position: relative; z-index: 1; }
+@media (max-width: 980px) { .about-page .hero-grid { grid-template-columns: 1fr; } }
+
+/* золото — только у подписки: так Pro сразу отличается от остальной страницы */
+.about-page { --gold: #fbbf24; --gold-ink: #1a1206; --gold-soft: #e8d9b5; }
+.about-page .pro-card {
+  position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding: 26px;
+  background: radial-gradient(420px 260px at 100% 0%, rgba(251,191,36,.2), transparent 70%), linear-gradient(160deg, #1a1206, var(--panel) 60%);
+  box-shadow: 0 0 0 1px rgba(251,191,36,.55), 0 0 28px rgba(251,191,36,.22);
+  animation: ab-pro-pulse 3.2s ease-in-out infinite;
+}
+@keyframes ab-pro-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(251,191,36,.55), 0 0 28px rgba(251,191,36,.22); }
+  50% { box-shadow: 0 0 0 1px rgba(251,191,36,.9), 0 0 46px rgba(251,191,36,.38); }
+}
+.about-page .pro-shine {
+  position: absolute; top: -30%; left: 0; width: 30%; height: 160%; pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, rgba(251,191,36,.26) 50%, transparent 70%);
+  animation: ab-pro-shine 5s linear infinite;
+}
+@keyframes ab-pro-shine { 0% { transform: translateX(-160%) skewX(-18deg); } 100% { transform: translateX(420%) skewX(-18deg); } }
+.about-page .pro-tag { font-family: var(--f-head); font-size: 11px; letter-spacing: .18em; color: var(--gold); }
+.about-page .pro-big { margin: 0; font-family: var(--f-pixel); font-size: clamp(20px, 2.2vw, 26px); line-height: 1.2; color: #fff; }
+.about-page .pro-sub { margin: 0; font-family: var(--f-term); font-size: 17px; line-height: 1.45; color: var(--gold-soft); }
+.about-page .pro-card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-family: var(--f-term); font-size: 16px; color: var(--text); }
+.about-page .pro-card li { display: flex; align-items: center; gap: 8px; }
+.about-page .pro-card li .ico, .about-page .perks .ico { color: var(--gold); flex-shrink: 0; }
+.about-page .pro-card .btn { margin-top: auto; justify-content: center; }
+
+.about-page .btn.gold { background: var(--gold); border-color: var(--gold); color: var(--gold-ink); }
+.about-page .btn.gold:hover { background: #fcd34d; box-shadow: 0 0 18px rgba(251,191,36,.45); }
+.about-page .btn.gold-ghost { background: transparent; border-color: var(--gold); color: var(--gold); justify-content: center; }
+.about-page .btn.gold-ghost:hover { background: rgba(251,191,36,.12); box-shadow: none; }
+
+/* ---------- Блок Lustre Pro ---------- */
+.about-page .pro-block {
+  position: relative; overflow: hidden; margin-top: 16px; padding: 34px 32px; display: flex; flex-direction: column; gap: 26px;
+  border: 1px solid rgba(251,191,36,.7);
+  background: radial-gradient(900px 380px at 85% -10%, rgba(251,191,36,.16), transparent 65%), radial-gradient(700px 300px at 0% 110%, rgba(131,56,236,.22), transparent 70%), var(--panel);
+}
+.about-page .pro-head { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.about-page .pro-head > div { display: flex; flex-direction: column; gap: 10px; max-width: 660px; }
+.about-page .pro-kicker { font-family: var(--f-head); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); }
+.about-page .pro-head h2 { margin: 0; font-family: var(--f-pixel); font-weight: 400; font-size: clamp(26px, 3.4vw, 40px); line-height: 1.1; color: var(--gold); text-shadow: 0 0 18px rgba(251,191,36,.45); }
+.about-page .pro-head p { margin: 0; font-family: var(--f-term); font-size: 19px; line-height: 1.45; color: var(--gold-soft); }
+.about-page .pro-trial { border: 1px dashed rgba(251,191,36,.7); padding: 8px 14px; font-family: var(--f-term); font-size: 17px; color: var(--gold); }
+.about-page .plans { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+.about-page .plan { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 22px; border: 1px solid rgba(251,191,36,.35); background: rgba(8,5,15,.75); }
+.about-page .plan.hit { border: 2px solid var(--gold); background: linear-gradient(170deg, rgba(251,191,36,.16), rgba(8,5,15,.85) 55%); box-shadow: 0 0 30px rgba(251,191,36,.25); }
+.about-page .plan .badge { position: absolute; top: -12px; left: 18px; background: var(--gold); color: var(--gold-ink); padding: 3px 10px; font-family: var(--f-head); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+.about-page .plan:not(.hit) .badge { border: 1px solid var(--gold); color: var(--gold); background: var(--panel); }
+.about-page .plan .name { font-family: var(--f-head); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-soft); }
+.about-page .plan .price { display: flex; align-items: baseline; gap: 10px; font-family: var(--f-pixel); font-size: 32px; color: #fff; }
+.about-page .plan .price s { font-family: var(--f-term); font-size: 18px; color: var(--muted-2); }
+.about-page .plan .note { font-family: var(--f-term); font-size: 16px; color: var(--muted); }
+.about-page .plan .btn { margin-top: 10px; justify-content: center; padding: 12px; }
+.about-page .perks { position: relative; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+.about-page .perks li { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid rgba(251,191,36,.25); background: rgba(8,5,15,.6); }
+.about-page .perks li > span { display: flex; flex-direction: column; gap: 3px; }
+.about-page .perks b { font-family: var(--f-head); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #fff; font-weight: 700; }
+.about-page .perks .hint { font-family: var(--f-term); font-size: 16px; line-height: 1.35; color: var(--muted); }
+.about-page .pro-foot { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; font-family: var(--f-term); font-size: 17px; color: var(--muted); }
+
+/* ---------- Заголовки рядов (как у витрин каталога) ---------- */
+.about-page .row-title, .about-page .g-row-head h2 {
+  margin: 0; display: flex; align-items: center; gap: 10px;
+  font-family: var(--f-pixel); font-weight: 400; font-size: clamp(16px, 1.8vw, 20px); color: #fff; text-shadow: var(--glow-sm);
+}
+.about-page .row-title { margin: 40px 0 14px; }
+.about-page .ico-wrap { display: inline-flex; color: var(--pink); }
+
+/* ---------- Слайдер «Топ новинки»: слайд + список; обложки 18+ размыты ---------- */
+.about-page .top-slider { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; }
+.about-page .top-slider .slider { margin-top: 0; }
+.about-page .slide.adult .bg { filter: blur(26px) saturate(1.2); transform: scale(1.15); }
+.about-page .slide.adult.on .bg { transform: scale(1.12); }
+.about-page .slide .s-kicker.ad { background: #ff5c8a; }
+.about-page .thumbs { display: flex; flex-direction: column; gap: 8px; }
+.about-page .sl-thumb {
+  display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 6px 10px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); transition: border-color .15s, background .15s;
+}
+.about-page .sl-thumb:hover { border-color: var(--line-2); }
+.about-page .sl-thumb.on { border-color: var(--pink); background: rgba(255,45,143,.12); }
+.about-page .sl-thumb .pic { position: relative; width: 78px; height: 44px; flex-shrink: 0; overflow: hidden; background: var(--panel2); }
+.about-page .sl-thumb .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.about-page .sl-thumb.adult .pic img { filter: blur(10px); transform: scale(1.3); }
+.about-page .sl-thumb .pic .lbl { font-size: 12px; }
+.about-page .sl-thumb .txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.about-page .sl-thumb .t { font-family: var(--f-head); font-size: 10px; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.about-page .sl-thumb .m { font-family: var(--f-term); font-size: 14px; color: var(--muted-2); }
 @media (max-width: 980px) {
-  .about-page .hero-grid { grid-template-columns: 1fr; }
-  .about-page .hero-art { display: none; }
+  .about-page .top-slider { grid-template-columns: 1fr; }
+  .about-page .thumbs { flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .about-page .sl-thumb { flex: 0 0 230px; }
 }
-.about-page .hero-art { position: relative; height: 320px; }
-.about-page .hero-art .art-card {
-  position: absolute; width: 68%; border: 1px solid var(--line-2); overflow: hidden;
-  box-shadow: 0 18px 44px rgba(0,0,0,.65), 0 0 0 1px rgba(255,45,143,.18);
-  animation: ab-float 7s ease-in-out infinite;
+
+/* ---------- Ряды игр: карточки каталога лаунчера (tl-gcard), стрелки листают ---------- */
+.about-page .g-row { margin-top: 38px; }
+.about-page .g-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; }
+.about-page .g-row-head h2 { margin-right: auto; }
+.about-page .g-row-head .nav { display: flex; gap: 6px; }
+.about-page .g-row-head .nav .btn { width: 38px; height: 34px; padding: 0; justify-content: center; font-family: var(--f-pixel); font-size: 15px; }
+.about-page .g-row-head .nav .btn:disabled { opacity: .35; cursor: default; background: rgba(255,45,143,.06); box-shadow: none; }
+.about-page .g-row-track { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding: 2px 2px 6px; }
+.about-page .g-row-track::-webkit-scrollbar { display: none; }
+.about-page .row-card { content-visibility: visible; contain-intrinsic-size: none; align-self: flex-start; flex: 0 0 260px; min-width: 0; scroll-snap-align: start; display: flex; flex-direction: column; text-decoration: none; }
+.about-page .row-card .body { padding-bottom: 12px; }
+.about-page .row-card h3 { text-transform: uppercase; letter-spacing: .04em; }
+.about-page .row-card:hover h3 { color: var(--pink); }
+/* 18+: обложка размыта — страница открыта всем без подтверждения возраста */
+.about-page .row-card.adult .thumb img { filter: blur(18px) brightness(.85); transform: scale(1.2); }
+.about-page .row-card.adult:hover .thumb img { transform: scale(1.25); }
+.about-page .row-card .lbl, .about-page .sl-thumb .pic .lbl {
+  position: absolute; inset: 0; z-index: 1; display: grid; place-items: center;
+  font-family: var(--f-pixel); color: rgba(255,255,255,.75); text-shadow: 0 1px 6px rgba(0,0,0,.8);
 }
-.about-page .hero-art .art-card img { display: block; width: 100%; height: auto; }
-.about-page .hero-art .art-card .cap {
-  position: absolute; left: 0; right: 0; bottom: 0; padding: 7px 10px;
-  font-family: var(--f-head); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: #fff;
-  background: linear-gradient(0deg, rgba(11,2,16,.95), transparent);
-}
-.about-page .hero-art .c1 { top: 4px; left: 0; transform: rotate(-6deg); z-index: 3; }
-.about-page .hero-art .c2 { top: 58px; right: -6px; transform: rotate(5deg); z-index: 2; animation-delay: -2.2s; }
-.about-page .hero-art .c3 { bottom: 6px; left: 34px; transform: rotate(-2deg); z-index: 4; animation-delay: -4.4s; }
-@keyframes ab-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -14px; } }
-.about-page .hero-art::after {
-  content: ''; position: absolute; inset: -18% -12%;
-  background: radial-gradient(closest-side, rgba(255,45,143,.28), transparent 72%);
-  pointer-events: none; z-index: 0; animation: ab-pulse 4.5s ease-in-out infinite;
-}
-@keyframes ab-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.about-page .row-card .lbl { font-size: 26px; }
+
+.about-page .cta-row.center { justify-content: center; }
 
 /* ---------- Статистика ---------- */
-.about-page .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 26px; }
+.about-page .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 26px; }
 @media (max-width: 860px) {
   .about-page .stats { grid-template-columns: repeat(2, 1fr); }
-  .about-page .stats .stat:last-child { grid-column: 1 / -1; }
 }
 .about-page .stat {
   padding: 20px 14px; text-align: center; position: relative; overflow: hidden;
@@ -153,16 +245,16 @@
   transition: opacity .55s ease, transform .55s ease, visibility 0s linear .55s;
 }
 .about-page .slide.on { opacity: 1; visibility: visible; transform: none; z-index: 1; transition-delay: 0s; }
+/* обложка игры (capsule Steam) на весь слайд */
 .about-page .slide .bg {
-  position: absolute; inset: 0;
-  background-size: cover; background-position: center;
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block;
   transform: scale(1.04); transition: transform 7s linear;
 }
 .about-page .slide.on .bg { transform: scale(1); }
 .about-page .slide .veil {
   position: absolute; inset: 0;
   background:
-    linear-gradient(90deg, rgba(13,11,19,.96) 0%, rgba(13,11,19,.86) 40%, rgba(13,11,19,.22) 74%, rgba(13,11,19,.5) 100%),
+    linear-gradient(90deg, rgba(13,11,19,.95) 0%, rgba(13,11,19,.84) 36%, rgba(13,11,19,.35) 60%, transparent 86%),
     linear-gradient(0deg, rgba(13,11,19,.8) 0%, transparent 34%);
 }
 .about-page .slide .content {
@@ -188,6 +280,7 @@
   color: #fff; text-shadow: var(--glow); margin: 0;
 }
 .about-page .slide .s-desc {
+  text-shadow: 0 1px 4px rgba(0,0,0,.9);
   font-family: var(--f-term); font-size: 16px; line-height: 1.5; color: var(--muted);
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
@@ -231,7 +324,7 @@
 }
 
 /* ---------- Преимущества ---------- */
-.about-page .feat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.about-page .feat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 @media (max-width: 980px) { .about-page .feat-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .about-page .feat-grid { grid-template-columns: 1fr; } }
 .about-page .feat {
@@ -415,6 +508,8 @@
   .about-page .hero-art .art-card,
   .about-page .hero-art::after,
   .about-page .stat::before,
-  .about-page .marquee .track { animation: none !important; }
+  .about-page .marquee .track,
+  .about-page .pro-card,
+  .about-page .pro-shine { animation: none !important; }
   .about-page .g-tilt { transition: none !important; }
 }

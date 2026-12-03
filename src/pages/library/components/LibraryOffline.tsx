@@ -5,6 +5,7 @@ import { useDialog } from '../../../components/Dialogs';
 import { launchGameWithChecks } from '../../../utils/launchResult';
 import { Loading } from '../../../components/Loading';
 import OfflineArcade from '../../../components/arcade/OfflineArcade';
+import { showUninstallResult } from '../../../utils/uninstallResult';
 
 export default function LibraryOffline() {
   const [games, setGames] = useState<InstalledGame[]>([]);
@@ -54,11 +55,7 @@ export default function LibraryOffline() {
     });
     if (!ok) return;
     const res = await electron?.uninstallGame?.(g.id);
-    if (res?.keptFiles) {
-      await dlg.alert({ title: 'Игра убрана из библиотеки', message: `Игра была установлена своим установщиком, поэтому её файлы остались в ${res.path}. Удалите их её деинсталлятором или вручную.` });
-    } else if (res?.uninstallEntryLeft) {
-      await dlg.alert({ title: 'Игра удалена', message: 'Файлы игры удалены, но запись в «Установленных приложениях» Windows осталась: не хватило прав администратора. Её можно убрать в «Параметры → Приложения» или удалить игру ещё раз и разрешить запрос прав.' });
-    }
+    if (!(await showUninstallResult(res, dlg, g.id, electron))) return;
     setGames((prev) => prev.filter((x) => x.id !== g.id));
   };
 

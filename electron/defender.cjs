@@ -4,7 +4,7 @@
 // -DisableRemediation: найденное не удаляется и не помещается в карантин — решает игрок.
 // Если Защитник отключён или заменён другим антивирусом, проверка пропускается (unavailable).
 
-const { spawn } = require('node:child_process')
+const { spawn, execFile } = require('node:child_process')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -37,9 +37,55 @@ function parseThreats(output) {
   return named.length ? named : [...found]
 }
 
+const MAX_REPORTED_FILES = 20
+const MAX_HASH_BYTES = 2 * 1024 ** 3 // больше — не хешируем (огромный архив целиком читать долго)
+
+/**
+ * Файлы, на которые сработал Защитник, из блока «LIST OF DETECTED THREATS»:
+ *   Threat    : HackTool:Win32/Crack!MTB
+ *   Resources : 1 total
+ *       file  : D:\Downloads\Game\steam_api64.dll
+ * Файл внутри архива Защитник пишет как «D:\…\game.zip->bin/crack.dll».
+ * Итог: [{ threat, file }] — file как в выводе (полный путь).
+ */
+function parseDetections(output) {
+  const out = []
+  let threat = ''
+  for (const line of String(output).split(/\r?\n/)) {
+    const t = /^\s*Threat\s*:\s*(.+?)\s*$/i.exec(line)
+    if (t) { threat = /^unknown$/i.test(t[1]) && threat ? threat : t[1]; continue }
+    const f = /^\s*(?:file|containerfile)\s*:\s*(.+?)\s*$/i.exec(line)
+    if (f && threat && !out.some((d) => d.file === f[1] && d.threat === threat)) out.push({ threat, file: f[1] })
+  }
+  return out
+}
+
+/**
+ * Что отправить в каталог о найденных файлах: путь относительно проверенной папки (без имени
+ * пользователя и диска) и SHA-256 самого файла — по нему в админке видно, кряк это или чужой exe.
+ * Для файла в архиве хешируется архив, путь внутри архива сохраняется после «->».
+ */
+async function describeDetections(detections, root) {
+  const rootAbs = path.resolve(root)
+  const rootIsFile = (() => { try { return fs.statSync(rootAbs).isFile() } catch { return false } })()
+  const base = rootIsFile ? path.dirname(rootAbs) : rootAbs
+  const files = []
+  for (const d of detections.slice(0, MAX_REPORTED_FILES)) {
+    const [outer, ...inner] = d.file.split('->')
+    const abs = path.resolve(outer)
+    const rel = path.relative(base, abs)
+    const shown = !rel || rel.startsWith('..') || path.isAbsolute(rel) ? path.basename(abs) : rel
+    let sha256 = ''
+    try { if (fs.statSync(abs).size <= MAX_HASH_BYTES) sha256 = await sha256File(abs) } catch { /* файл уже удалён */ }
+    files.push({ threat: d.threat, path: [shown.replace(/\\/g, '/'), ...inner].join('->').slice(0, 260), sha256 })
+  }
+  return files
+}
+
 /**
  * Проверить файл или папку.
- * Итог: { status: 'clean' | 'threat' | 'unavailable' | 'error', threats, engine }
+ * Итог: { status: 'clean' | 'threat' | 'unavailable' | 'error', threats, files, engine }
+ * files — найденные файлы (см. describeDetections), только при status 'threat'.
  */
 function scanPath(target) {
   const mp = process.platform === 'win32' ? findMpCmdRun() : null
@@ -68,7 +114,11 @@ function scanPath(target) {
       if (code === 0) return finish({ status: 'clean', threats: [] })
       const threats = parseThreats(out)
       const found = /found\s+([1-9]\d*)\s+threats?/i.test(out) || /LIST OF DETECTED THREATS/i.test(out)
-      if (code === 2 && (threats.length > 0 || found)) return finish({ status: 'threat', threats })
+      if (code === 2 && (threats.length > 0 || found)) {
+        return describeDetections(parseDetections(out), target)
+          .catch(() => [])
+          .then((files) => finish({ status: 'threat', threats, files }))
+      }
       if (code === 2) console.warn('[Defender] код 2 без списка угроз — считаю сбоем проверки:', out.trim().slice(-300))
       finish({ status: /0x800106ba|service|отключ|disabled/i.test(out) ? 'unavailable' : 'error', threats: [] })
     })
@@ -89,4 +139,67 @@ function sha256File(target) {
   })
 }
 
-module.exports = { scanPath, sha256File, parseThreats, findMpCmdRun }
+// ---------- журнал защиты ----------
+//
+// Проверка scanPath видит только файлы, которые лежат на диске. Если постоянная защита Windows
+// уже удалила файл или поместила его в карантин (часто — прямо во время скачивания), проверка его
+// не найдёт: файла нет. Об этом знает только журнал защиты (Get-MpThreatDetection — читается без
+// прав администратора, ответ за 1–2 секунды).
+
+// ThreatStatusID → что сделал Защитник
+const JOURNAL_ACTIONS = {
+  1: 'found', 2: 'cleaned', 3: 'quarantined', 4: 'removed', 5: 'allowed', 6: 'blocked',
+  102: 'quarantine-failed', 103: 'remove-failed', 104: 'allow-failed', 105: 'abandoned', 107: 'block-failed',
+}
+
+function runPs(script, timeout = 15000) {
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout }, (err, stdout) => {
+      resolve(err ? '' : String(stdout || '').trim())
+    })
+  })
+}
+
+/**
+ * Записи журнала Защитника о файлах внутри dir, обнаруженных не раньше since (мс, 0 — все).
+ * Итог: [{ file (путь относительно dir), threat, action, at (ISO), missing (файла больше нет) }].
+ * Защитник отключён или журнал недоступен — пустой список.
+ */
+async function journal(dir, { since = 0 } = {}) {
+  if (process.platform !== 'win32' || !dir) return []
+  const root = path.resolve(dir).toLowerCase()
+  const q = (s) => `'${String(s).replace(/'/g, "''")}'`
+  const out = await runPs([
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    '$names = @{}; Get-MpThreat -ErrorAction SilentlyContinue | ForEach-Object { $names[[string]$_.ThreatID] = $_.ThreatName }',
+    `$root = ${q(root)}`,
+    '$res = @(); Get-MpThreatDetection -ErrorAction SilentlyContinue | ForEach-Object { $d = $_; foreach ($r in $d.Resources) {',
+    // ресурс — «file:_C:\…», «containerfile:_C:\…\a.zip» или «C:\…»; файл внутри архива — «…\a.zip->b.exe»
+    '  $f = ($r -replace "^[a-z]+:_", "") -replace "->.*$", ""',
+    '  if ($f.ToLower() -eq $root -or $f.ToLower().StartsWith($root + "\\")) {',
+    '    $res += [pscustomobject]@{ file = $f; threat = $names[[string]$d.ThreatID]; status = [int]$d.ThreatStatusID;',
+    '      at = $d.InitialDetectionTime.ToUniversalTime().ToString("o"); missing = -not (Test-Path -LiteralPath $f) } } } }',
+    '$res | ConvertTo-Json -Compress',
+  ].join('\n'), 20000)
+  if (!out) return []
+  let list
+  try { list = JSON.parse(out) } catch { return [] }
+  const seen = new Set()
+  return (Array.isArray(list) ? list : [list])
+    .filter((x) => x?.file && (!since || Date.parse(x.at) >= since))
+    .map((x) => ({
+      file: path.relative(dir, x.file) || path.basename(x.file),
+      threat: x.threat || '',
+      action: JOURNAL_ACTIONS[x.status] || 'found',
+      at: x.at || '',
+      missing: !!x.missing,
+    }))
+    .filter((x) => {
+      const k = `${x.file.toLowerCase()}|${x.threat}`
+      if (seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+}
+
+module.exports = { scanPath, sha256File, parseThreats, parseDetections, describeDetections, findMpCmdRun, journal }

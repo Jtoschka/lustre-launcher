@@ -8,6 +8,9 @@ interface Props {
   folder: string;
   userId?: number;
   gameId?: number;
+  /** Файл сообщества (folder="communities"): папка сообщества на бакете и её раздел */
+  communityId?: number;
+  communityKind?: 'images' | 'artworks' | 'workshop' | 'guides' | 'covers';
   currentUrl?: string;
   onUpload: (url: string) => void;
   onRemove?: () => void;
@@ -18,9 +21,13 @@ interface Props {
   maxSizeMB?: number;
   // Обработка файла перед загрузкой (например, редактор): вернуть File или null для отмены
   onProcess?: (file: File) => Promise<File | null>;
+  /** Проверка файла до загрузки: текст ошибки или null (например, размеры рамки) */
+  validate?: (file: File) => Promise<string | null>;
+  /** Подсказка под полем: требования к файлу */
+  hint?: string;
 }
 
-const ImageUpload = ({ folder, userId, gameId, currentUrl, onUpload, onRemove, className = '', label, accept = 'image/*', maxSizeMB = 10, onProcess }: Props) => {
+const ImageUpload = ({ folder, userId, gameId, communityId, communityKind, currentUrl, onUpload, onRemove, className = '', label, accept = 'image/*', maxSizeMB = 10, onProcess, validate, hint }: Props) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<string | null>(currentUrl || null);
@@ -34,6 +41,14 @@ const ImageUpload = ({ folder, userId, gameId, currentUrl, onUpload, onRemove, c
     if (file.size > limitBytes) {
       setError(`Максимальный размер файла — ${maxSizeMB} МБ`);
       return;
+    }
+    if (validate) {
+      const problem = await validate(file);
+      if (problem) {
+        setError(problem);
+        if (inputRef.current) inputRef.current.value = '';
+        return;
+      }
     }
 
     setError('');
@@ -63,6 +78,8 @@ const ImageUpload = ({ folder, userId, gameId, currentUrl, onUpload, onRemove, c
       const params = new URLSearchParams();
       if (userId) params.set('user_id', String(userId));
       if (gameId) params.set('game_id', String(gameId));
+      if (communityId) params.set('community_id', String(communityId));
+      if (communityKind) params.set('kind', communityKind);
       const qs = params.toString();
       const res = await api.post(`/upload/${folder}${qs ? '?' + qs : ''}`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -122,6 +139,7 @@ const ImageUpload = ({ folder, userId, gameId, currentUrl, onUpload, onRemove, c
       />
 
       {error && <p className="text-red-400 text-[10px] mt-1.5">{error}</p>}
+      {hint && !error && <p className="text-[var(--muted-2)] text-[10px] mt-1.5">{hint}</p>}
     </div>
   );
 };

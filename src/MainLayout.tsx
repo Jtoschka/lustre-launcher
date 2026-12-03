@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { matchGameTitle } from './utils/matchGameTitle';
 import api from './api';
@@ -17,6 +17,7 @@ import CallOverlay from './components/CallOverlay';
 import GroupCallOverlay from './components/GroupCallOverlay';
 import VoiceConnectedBar from './components/voice/VoiceConnectedBar';
 import VoiceInviteToast from './components/voice/VoiceInviteToast';
+import { Slot } from './utils/extSlots';
 import { useAdultConsent } from './components/AdultGate/AdultGate';
 import { fetchItchFiles } from './pages/market/itchFiles';
 import { initVoiceChannels } from './api/voiceChannel';
@@ -35,9 +36,41 @@ import { reportScan, type ScanResult } from './api/scanReports';
 import { initRemoteInstall } from './api/remoteInstall';
 import { initFriendActivity } from './api/friendActivity';
 import { useWeakGpuPrompt } from './utils/weakGpu';
-import { afterGameExit } from './api/cloudSaves';
+import { afterGameExit, formatBytes, type AfterExitResult } from './api/cloudSaves';
+import { useProUpgradeDialog } from './components/ProUpgradeDialog';
+import { checkInstalledUpdates } from './utils/torrentUpdate';
+import { showWishlistNotices } from './api/wishlist';
+import { onChatEvent } from './api/chat';
+import { nativeNotify } from './utils/nativeNotify';
 import { listenAchievementUnlocks } from './api/achievements';
 import FirstRunStorageModal from './components/FirstRunStorageModal';
+import { InstallFlowProvider } from './context/InstallFlowContext';
+import { useDialog } from './components/Dialogs';
+import { usePendingRedeem } from './utils/pendingRedeem';
+import { usePageRefreshKey } from './utils/pageRefresh';
+import { showQuickExit, type QuickExitInfo } from './utils/launchResult';
+import { type InstallExtrasInfo } from './utils/installExtras';
+import InstallExtrasDialog from './components/InstallExtrasDialog';
+
+// Накопленное время в игре до отправки на сервер: по аккаунту и записи реестра лаунчера
+type PlayBucket = { userId: number; regId: string; name: string; catalogId: number; pending: number; inFlight: boolean; done: boolean };
+// сервер принимает одну отправку не длиннее 6 часов
+const PLAY_REPORT_MAX_MS = 6 * 60 * 60 * 1000;
+
+// Суточный предел зачёта времени исчерпан — говорим один раз за сутки, а не молча теряем время
+function notifyPlaytimeCap() {
+  const day = new Date().toDateString();
+  try {
+    if (localStorage.getItem('lh-playtime-cap-day') === day) return;
+    localStorage.setItem('lh-playtime-cap-day', day);
+  } catch { /* хранилище недоступно — покажем ещё раз */ }
+  nativeNotify({
+    title: 'Время в игре на сегодня больше не засчитывается',
+    body: 'За сутки на аккаунт засчитывается до 16 часов игры. Завтра счёт продолжится.',
+    tag: 'lh-playtime-cap',
+    kind: 'game',
+  });
+}
 
 export default function MainLayout({ children }: { children?: ReactNode }) {
   const { user } = useAuth();
@@ -53,18 +86,45 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
   // здесь — переход к нужному разделу
   useEffect(() => {
     const electron = (window as any).electron;
-    const off = electron?.onNotifyClick?.((payload: { type?: string; userId?: number; username?: string; id?: number } | null) => {
+    const off = electron?.onNotifyClick?.((payload: { type?: string; userId?: number; username?: string; id?: number; channelId?: number } | null) => {
       try { window.focus(); } catch { /* ignore */ }
       if (payload?.type === 'friends') navigate('/friends');
       else if (payload?.type === 'profile' && payload.username) navigate(`/profile/${encodeURIComponent(payload.username)}`);
       else if (payload?.type === 'chat' && payload.userId) openChatWindow(payload.userId);
       else if (payload?.type === 'group') openChatWindow();
       else if (payload?.type === 'news' && payload.id) navigate(`/news?id=${payload.id}`);
+      else if (payload?.type === 'community' && payload.id) navigate(`/community/${payload.id}`, { state: { tab: 'voice', channelId: payload.channelId } });
       else if (payload?.type === 'settings') navigate('/settings');
+      else if (payload?.type === 'support' && payload.id) navigate(`/support?ticket=${payload.id}`);
+      else if (payload?.type === 'support-manage') navigate(payload.id ? `/support/manage?ticket=${payload.id}` : '/support/manage');
       // payload.type === 'call' — оверлей звонка и так открыт в фокусе
     });
     return () => off?.();
   }, [navigate]);
+
+  // Игра закрылась сразу после запуска из лаунчера — объясняем, что произошло
+  const dialog = useDialog();
+  // предложение Pro после игры (облачные сохранения): ref — обработчик выхода из игры подписан один раз
+  const offerPro = useProUpgradeDialog();
+  const offerProRef = useRef(offerPro);
+  offerProRef.current = offerPro;
+  // покупка с GGSEL, начатая до входа, — активировать сразу после входа
+  const { updateProfile } = useAuth();
+  usePendingRedeem(user?.id, dialog, updateProfile);
+  const pageKey = usePageRefreshKey();
+  useEffect(() => {
+    const electron = (window as any).electron;
+    const off = electron?.onGameQuickExit?.((info: QuickExitInfo) => { void showQuickExit(info, dialog); });
+    return () => off?.();
+  }, [dialog]);
+
+  // После установки: в раздаче есть DLC и дополнения, которые лаунчер не ставит сам, и инструкции к ним
+  const [installExtras, setInstallExtras] = useState<InstallExtrasInfo | null>(null);
+  useEffect(() => {
+    const electron = (window as any).electron;
+    const off = electron?.onInstallExtras?.((info: InstallExtrasInfo) => { if (info?.items?.length) setInstallExtras(info); });
+    return () => off?.();
+  }, []);
 
   // Итог проверки Защитником Windows после скачивания — в каталог, для других игроков
   useEffect(() => {
@@ -83,20 +143,19 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
   }, []);
 
   // ===== Учёт времени в игре на аккаунте =====
-  // Копим сессию локально и отправляем на сервер каждую минуту, при выходе из
-  // игры и при закрытии окна. Каталожный id приходит из electron (catalogId);
-  // id в реестре — id скачивания, поэтому для старых записей сопоставляем
-  // имя игры со списком библиотеки.
+  // Время начисляет electron (process-watcher, событие playtime-tick): не больше минуты за проверку,
+  // отдельно для каждой игры, с паузой на сон ПК. Окно копит его по играм и отправляет на сервер
+  // раз в минуту, при выходе из игры и при закрытии окна. Каталожный id приходит из electron
+  // (catalogId); для старых записей без него сопоставляем имя игры со списком библиотеки.
   const mainRef = useRef<HTMLElement>(null);
   useSearchHotkey(); // Ctrl+F — поиск на текущей странице
-  const playSessionRef = useRef<{ gameId: number; pending: number; last: number } | null>(null);
+  const playBucketsRef = useRef(new Map<string, PlayBucket>());
+  const userIdRef = useRef<number>(0);
+  userIdRef.current = Number(user?.id) || 0;
   const libraryRef = useRef<{ id: number; title: string }[]>([]);
-  const flushPlayRef = useRef<() => void>(() => {});
-  // Разбор «отложенного» запуска — см. resolvePendingLaunchRef.current ниже.
+  const flushPlayRef = useRef<(regId?: string) => void>(() => {});
+  // Игра без catalogId, а библиотека ещё не загрузилась: досылаем, как только список подтянется
   const resolvePendingLaunchRef = useRef<() => void>(() => {});
-  // Игра, запущенная раньше, чем загрузилась библиотека: сопоставим с каталогом,
-  // как только список подтянется, чтобы сессия не потерялась.
-  const pendingLaunchRef = useRef<string>('');
 
   const refreshLibraryRef = () => {
     api.get('/library/')
@@ -131,29 +190,39 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
     return matchCatalogGame(g?.name);
   };
 
-  const startPlaySession = (gameId: number) => {
-    playSessionRef.current = { gameId, pending: 0, last: Date.now() };
-  };
-
-  // Разбор «отложенного» запуска, когда библиотека догрузилась позже старта игры.
-  resolvePendingLaunchRef.current = () => {
-    const name = pendingLaunchRef.current;
-    if (!name || playSessionRef.current) return;
-    const gameId = matchCatalogGame(name);
-    if (gameId > 0) {
-      pendingLaunchRef.current = '';
-      startPlaySession(gameId);
+  // Отправка накопленного: regId — только эта игра (вышла из игры), без него — всё, что набралось за минуту.
+  // Пока запрос в пути, по этой игре ничего не шлём: иначе одно и то же время уходило дважды.
+  flushPlayRef.current = (regId?: string) => {
+    const buckets = playBucketsRef.current;
+    for (const [key, b] of [...buckets]) {
+      if (regId !== undefined && b.regId !== regId) continue;
+      if (b.userId !== userIdRef.current) { buckets.delete(key); continue; } // аккаунт сменился
+      if (b.inFlight || b.pending < (regId !== undefined ? 1000 : 60_000)) continue;
+      const gameId = b.catalogId || matchCatalogGame(b.name);
+      if (gameId <= 0) {
+        if (libraryRef.current.length === 0) refreshLibraryRef();
+        continue; // сопоставим, когда подтянется библиотека
+      }
+      b.catalogId = gameId;
+      const ms = Math.min(b.pending, PLAY_REPORT_MAX_MS);
+      b.inFlight = true;
+      api.post('/library/playtime', { game_id: gameId, session_ms: ms, ...localClock() })
+        .then((res) => {
+          b.pending = Math.max(0, b.pending - ms);
+          if (res?.data?.daily_cap_reached) notifyPlaytimeCap();
+        })
+        .catch((err) => {
+          // сервер отверг (игры нет в каталоге и т. п.) — не повторяем бесконечно; офлайн — досошлём позже
+          const st = Number(err?.response?.status) || 0;
+          if (st === 400 || st === 404) b.pending = Math.max(0, b.pending - ms);
+        })
+        .finally(() => {
+          b.inFlight = false;
+          if (b.pending <= 0 && b.done) buckets.delete(key);
+        });
     }
   };
-
-  flushPlayRef.current = () => {
-    const s = playSessionRef.current;
-    if (!s || s.gameId <= 0 || s.pending < 1000) return;
-    const ms = Math.min(s.pending, 6 * 60 * 60 * 1000);
-    api.post('/library/playtime', { game_id: s.gameId, session_ms: ms, ...localClock() })
-      .then(() => { s.pending = Math.max(0, s.pending - ms); })
-      .catch(() => { /* офлайн — досошлём следующим тиком */ });
-  };
+  resolvePendingLaunchRef.current = () => flushPlayRef.current();
 
   useEffect(() => {
     refreshLibraryRef();
@@ -207,96 +276,137 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
   useEffect(() => {
     const electron = (window as any).electron;
 
+    const unTick = electron?.onPlaytimeTick?.((t: { id: string | number; catalogId?: number; name?: string; deltaMs: number }) => {
+      const userId = userIdRef.current;
+      const delta = Number(t?.deltaMs) || 0;
+      if (!userId || delta <= 0) return; // не вошли — засчитывать некому
+      const regId = String(t.id);
+      const key = `${userId}|${regId}`;
+      let b = playBucketsRef.current.get(key);
+      if (!b) {
+        b = { userId, regId, name: String(t.name || ''), catalogId: 0, pending: 0, inFlight: false, done: false };
+        playBucketsRef.current.set(key, b);
+      }
+      b.done = false;
+      b.catalogId = Number(t.catalogId) || b.catalogId;
+      b.pending += delta;
+    });
+
     const unGame = electron?.onGameState?.((g: { running: boolean; name?: string; id?: string | number; catalogId?: number }) => {
       // id игры из каталога — сервер по нему отдаст друзьям обложку (мини-превью)
       sendWS({ type: 'presence.game', game: g?.running ? (g.name || '') : '', game_id: g?.running ? resolveCatalogId(g) : 0 });
 
-      const s = playSessionRef.current;
-      if (g?.running) {
-        // новая сессия — предыдущую досчитываем и отправляем
-        if (s) {
-          s.pending += Date.now() - s.last;
-          flushPlayRef.current();
-        }
-        const gameId = resolveCatalogId(g);
-        if (gameId > 0) {
-          pendingLaunchRef.current = '';
-          startPlaySession(gameId);
-        } else {
-          // библиотека ещё не загрузилась — сопоставим, когда подтянется
-          playSessionRef.current = null;
-          pendingLaunchRef.current = String(g.name || '');
-          refreshLibraryRef();
-        }
-      } else {
-        pendingLaunchRef.current = '';
+      if (!g?.running) {
         // облачные сохранения: игра закрылась — загрузить изменившиеся сохранения
         const closedId = resolveCatalogId(g);
         if (closedId > 0) {
           void electron?.installedGames?.().then((list: { id: string | number; installPath?: string }[]) => {
             const entry = (list || []).find((x) => String(x.id) === String(g.id));
             return afterGameExit(closedId, entry?.installPath || '');
+          }).then((res: AfterExitResult | undefined) => {
+            const n = res?.proNudge;
+            if (!n) return;
+            void offerProRef.current({
+              title: 'Сохранения только на этом компьютере',
+              message: `Сохранения «${n.title}» (${formatBytes(n.size)}) хранятся только здесь: переустановка Windows или поломка диска — и прогресс пропал. ` +
+                'С Lustre Pro лаунчер сам загружает их в облако после каждой игры (2 ГБ, 20 версий на игру) — продолжайте на любом компьютере.',
+            });
           }).catch(() => {});
         }
-        if (s) {
-          // игра закрылась — досчитываем хвост и отправляем сразу
-          s.pending += Date.now() - s.last;
-          s.last = Date.now();
-          flushPlayRef.current();
-          playSessionRef.current = null;
+        // игра закрылась — отправляем её остаток сразу
+        if (g?.id != null) {
+          const regId = String(g.id);
+          for (const b of playBucketsRef.current.values()) if (b.regId === regId) b.done = true;
+          flushPlayRef.current(regId);
         }
       }
     });
 
-    // Тик раз в минуту: копим время и отправляем на сервер, чтобы не потерять
-    // хвост сессии при закрытии лаунчера или падении игры.
+    // Окно перезагрузили во время игры (смена аккаунта, «Перезагрузить»): возвращаем статус «Играет в …»
+    void electron?.runningGames?.().then((list: { id: string; catalogId?: number; name?: string }[]) => {
+      const g = list?.[0];
+      if (g) sendWS({ type: 'presence.game', game: g.name || '', game_id: resolveCatalogId(g) }, { queue: true });
+    }).catch(() => {});
+
+    // Раз в минуту отправляем набравшееся, чтобы не потерять хвост при закрытии лаунчера или падении игры
     const playTimer = setInterval(() => {
-      const cur = playSessionRef.current;
-      if (!cur) {
-        // игра запущена, но ещё не сопоставлена с каталогом (библиотека грузилась)
-        if (pendingLaunchRef.current && libraryRef.current.length === 0) refreshLibraryRef();
-        resolvePendingLaunchRef.current();
-        return;
-      }
-      cur.pending += Date.now() - cur.last;
-      cur.last = Date.now();
-      if (cur.pending >= 60_000) flushPlayRef.current();
+      flushPlayRef.current();
+      for (const [key, b] of [...playBucketsRef.current]) if (b.done && b.pending <= 0 && !b.inFlight) playBucketsRef.current.delete(key);
     }, 60_000);
 
-    // Последний кусок сессии при закрытии окна: keepalive-запрос переживает unload.
-    const flushOnClose = () => {
-      const cur = playSessionRef.current;
-      if (!cur || cur.gameId <= 0) return;
-      cur.pending += Date.now() - cur.last;
-      cur.last = Date.now();
-      if (cur.pending < 1000) return;
-      const ms = Math.min(cur.pending, 6 * 60 * 60 * 1000);
-      try {
-        const token = localStorage.getItem('token');
-        fetch(`${API_URL}/library/playtime`, {
-          method: 'POST',
-          keepalive: true,
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ game_id: cur.gameId, session_ms: ms, ...localClock() }),
-        }).catch(() => {});
-        cur.pending = Math.max(0, cur.pending - ms);
-      } catch { /* ignore */ }
+    // Остаток — keepalive-запросом, который переживает закрытие окна. token — того аккаунта, за которым время копилось.
+    const sendWithToken = (token: string | null, onlyUser: number) => {
+      for (const b of playBucketsRef.current.values()) {
+        if (b.userId !== onlyUser || b.inFlight || b.pending < 1000) continue;
+        const gameId = b.catalogId || matchCatalogGame(b.name);
+        if (gameId <= 0) continue;
+        const ms = Math.min(b.pending, PLAY_REPORT_MAX_MS);
+        try {
+          fetch(`${API_URL}/library/playtime`, {
+            method: 'POST',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ game_id: gameId, session_ms: ms, ...localClock() }),
+          }).catch(() => {});
+          b.pending = Math.max(0, b.pending - ms);
+        } catch { /* ignore */ }
+      }
     };
+    const flushOnClose = () => sendWithToken(localStorage.getItem('token'), userIdRef.current);
     window.addEventListener('beforeunload', flushOnClose);
+    // Смена аккаунта в окне выбора аккаунта: оно записывает новый токен, затем это окно перезагружается.
+    // Остаток досылаем старым токеном — иначе он ушёл бы на новый аккаунт.
+    const onTokenChange = (e: StorageEvent) => {
+      if (e.key !== 'token' || !e.oldValue || e.oldValue === e.newValue) return;
+      sendWithToken(e.oldValue, userIdRef.current);
+      const uid = userIdRef.current;
+      for (const [key, b] of [...playBucketsRef.current]) if (b.userId === uid && !b.inFlight) playBucketsRef.current.delete(key);
+    };
+    window.addEventListener('storage', onTokenChange);
 
     return () => {
       clearInterval(playTimer);
-      flushPlayRef.current(); // не теряем хвост сессии
+      unTick?.();
       unGame?.();
       window.removeEventListener('beforeunload', flushOnClose);
+      window.removeEventListener('storage', onTokenChange);
     };
   }, []);
 
   // Достижения, открытые во время игры: лаунчер следит за файлом эмулятора, здесь — на сервер и уведомление
   useEffect(() => (user?.id ? listenAchievementUnlocks() : undefined), [user?.id]);
+
+  // «Играть вместе»: друг отметил «Готов играть» в игре из вашей библиотеки
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    return onChatEvent((data: any) => {
+      if (data?.type !== 'lobby.ready' || Number(data.user_id) === user.id) return;
+      nativeNotify({
+        title: `${data.name || 'Друг'} готов играть`,
+        body: `«${data.title}» — откройте игру и позовите его`,
+        tag: `lh-ready-${data.user_id}-${data.game_id}`,
+        kind: 'game',
+      });
+    });
+  }, [user?.id]);
+
+  // Обновления установленных игр: раздачу заменили в каталоге — уведомление (через минуту после
+  // запуска, потом раз в 6 часов). Само обновление — кнопкой на странице игры в библиотеке.
+  useEffect(() => {
+    const electron = (window as any).electron;
+    if (!user?.id || !electron?.installedGames) return;
+    const run = () => {
+      void checkInstalledUpdates(electron).catch(() => {});
+      void showWishlistNotices().catch(() => {}); // игра из вишлиста появилась / обновилась
+    };
+    const first = window.setTimeout(run, 60_000);
+    const timer = window.setInterval(run, 6 * 3600_000);
+    return () => { window.clearTimeout(first); window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   // Голосовые каналы сообществ (как в Discord): присутствие и подключение живут в главном окне
   useEffect(() => { if (user?.id) initVoiceChannels(user.id); }, [user?.id]);
@@ -362,6 +472,7 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
   }, [offline, reconnectKey]);
 
   return (
+    <InstallFlowProvider>
     <div className="flex flex-col h-screen w-full bg-main-bg overflow-hidden font-sans text-pearl">
       <Navbar />
 
@@ -369,8 +480,10 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
         <SidebarGames />
         <VoiceConnectedBar />
         <VoiceInviteToast />
+        <Slot name="layout" />
         {/* первый запуск: где хранить игры (один раз, см. FirstRunStorageModal) */}
         {isElectron && user?.id ? <FirstRunStorageModal /> : null}
+        {installExtras ? <InstallExtrasDialog info={installExtras} onClose={() => setInstallExtras(null)} /> : null}
 
         <main ref={mainRef} className="flex-1 overflow-y-auto custom-scrollbar relative">
 
@@ -381,7 +494,8 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
           <LauncherBackdrop />
 
           {/* КОНТЕНТ СТРАНИЦЫ */}
-          <div data-page-content className="h-full w-full relative" style={{ zIndex: 10 }}>
+          {/* key: кнопка ⟳ в навигации пересоздаёт только страницу (utils/pageRefresh.ts) */}
+          <div key={pageKey} data-page-content className="h-full w-full relative" style={{ zIndex: 10 }}>
             {children ?? <Outlet />}
           </div>
 
@@ -393,5 +507,6 @@ export default function MainLayout({ children }: { children?: ReactNode }) {
       <CallOverlay />
       <GroupCallOverlay />
     </div>
+    </InstallFlowProvider>
   );
 }

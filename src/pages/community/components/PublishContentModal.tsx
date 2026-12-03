@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { IconMessage2, IconPhoto, IconTools, IconX } from '@tabler/icons-react';
-import { addCommunityImage, addWorkshopItem, createCommunityPost, type Community } from '../../../api/community';
+import { addCommunityImage, addWorkshopItem, createCommunityPost, type Community, type NewWorkshopItem } from '../../../api/community';
+import WorkshopForm, { EMPTY_WORKSHOP, cleanEditorHtml, validateWorkshop } from './WorkshopForm';
 import { categoryLabel } from '../formats';
 import ImageUpload from '../../../components/ImageUpload';
 import Select from '../../../components/ui/Select';
@@ -17,21 +18,18 @@ const KINDS: { id: Kind; label: string; icon: ReactNode }[] = [
 ];
 
 /** Ограничения длины — как на сервере */
-const LIMIT = { postTitle: 200, postText: 10000, modTitle: 120, modText: 2000 };
+const LIMIT = { postTitle: 200, postText: 10000 };
 
 const SELECT_BTN = 'rounded-none! bg-[#08050f]! border-[color:var(--line)]! px-3.5 py-2.5 text-[10px]';
 const SELECT_PANEL = 'rounded-none! shadow-none! backdrop-blur-none! bg-[#0f0a17]! border-[color:var(--line)]!';
 
-type Fields = { title: string; text: string; link: string; cover: string };
-const EMPTY: Fields = { title: '', text: '', link: '', cover: '' };
+type Fields = { title: string; text: string };
+const EMPTY: Fields = { title: '', text: '' };
 
 /** Проверка полей перед публикацией обсуждения или мода; текст ошибки или null */
-function validate(kind: Kind, f: Fields): string | null {
+function validate(kind: Kind, f: Fields, mod: NewWorkshopItem): string | null {
   if (kind === 'post' && !f.title.trim()) return 'Введите заголовок обсуждения';
-  if (kind === 'workshop') {
-    if (!f.title.trim()) return 'Введите название';
-    if (!/^https?:\/\/\S+$/i.test(f.link.trim())) return 'Нужна ссылка на файл вида https://…';
-  }
+  if (kind === 'workshop') return validateWorkshop(mod);
   return null;
 }
 
@@ -45,11 +43,14 @@ type PublishContentModalProps = {
  * Публикация в одно из сообществ: изображение в галерею (отправляется сразу после
  * загрузки), обсуждение или мод в мастерскую. После публикации — переход в сообщество.
  */
-export default function PublishContentModal({ communities, initialTab = 'image', onClose }: PublishContentModalProps) {
+export default function PublishContentModal({ communities: all, initialTab = 'image', onClose }: PublishContentModalProps) {
+  // публиковать можно только в сообществах, где пользователь владелец или участник
+  const communities = all.filter((c) => c.is_member);
   const navigate = useNavigate();
   const [communityId, setCommunityId] = useState<number | null>(null);
   const [kind, setKind] = useState<Kind>(initialTab);
   const [fields, setFields] = useState<Fields>(EMPTY);
+  const [mod, setMod] = useState<NewWorkshopItem>(EMPTY_WORKSHOP);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -81,7 +82,7 @@ export default function PublishContentModal({ communities, initialTab = 'image',
   };
 
   const submitText = () => {
-    const problem = validate(kind, fields);
+    const problem = validate(kind, fields, mod);
     if (problem) {
       setError(problem);
       return;
@@ -89,7 +90,10 @@ export default function PublishContentModal({ communities, initialTab = 'image',
     const title = fields.title.trim();
     const text = fields.text.trim();
     if (kind === 'post') void publish((id) => createCommunityPost(id, { title, content: text }), 'Не удалось опубликовать обсуждение');
-    else void publish((id) => addWorkshopItem(id, { title, description: text, url: fields.link.trim(), image_url: fields.cover }), 'Не удалось опубликовать');
+    else {
+      const item = { ...mod, title: mod.title.trim(), url: mod.url.trim(), version: mod.version.trim(), description: cleanEditorHtml(mod.description) };
+      void publish((id) => addWorkshopItem(id, item), 'Не удалось опубликовать');
+    }
   };
 
   const pickKind = (k: Kind) => {
@@ -100,7 +104,7 @@ export default function PublishContentModal({ communities, initialTab = 'image',
   // портал в body — иначе окно привязывается к прокручиваемой странице, а не к экрану
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-6" onClick={onClose}>
-      <div className="tl-panel custom-scrollbar max-h-[90vh] w-full max-w-xl overflow-y-auto" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal>
+      <div className="tl-panel custom-scrollbar max-h-[90vh] w-full max-w-2xl overflow-y-auto" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal>
         <header className="flex items-start justify-between px-8 pb-2 pt-8">
           <div>
             <h2 className="text-[20px] text-white">Опубликовать <span className="text-accent">контент</span></h2>
@@ -112,7 +116,7 @@ export default function PublishContentModal({ communities, initialTab = 'image',
         <div className="space-y-5 p-8 pt-4">
           {communities.length === 0 ? (
             <div className="tl-panel p-8 text-center">
-              <p className="tl-term tl-muted mb-4 text-[16px]">Нет сообществ для публикации</p>
+              <p className="tl-term tl-muted mb-4 text-[16px]">Публиковать можно в сообществах, где вы участник. Вступите в сообщество на его странице или создайте своё.</p>
               <button type="button" className="tl-btn solid" onClick={() => { onClose(); navigate('/community/create'); }}>Создать сообщество</button>
             </div>
           ) : (
@@ -146,6 +150,8 @@ export default function PublishContentModal({ communities, initialTab = 'image',
                     <div>
                       <ImageUpload
                         folder="communities"
+                        communityId={communityId ?? undefined}
+                        communityKind="images"
                         label="Загрузите изображение"
                         onUpload={(url) => void publish((id) => addCommunityImage(id, url), 'Не удалось опубликовать изображение')}
                       />
@@ -162,16 +168,7 @@ export default function PublishContentModal({ communities, initialTab = 'image',
                     </div>
                   )}
 
-                  {kind === 'workshop' && (
-                    <div className="space-y-3">
-                      <input value={fields.title} maxLength={LIMIT.modTitle} onChange={(e) => set({ title: e.target.value })} placeholder="Название мода *" className="tl-field" />
-                      <CharCounter value={fields.title} max={LIMIT.modTitle} />
-                      <input type="url" value={fields.link} onChange={(e) => set({ link: e.target.value })} placeholder="Ссылка на файл: https://… *" className="tl-field" />
-                      <textarea rows={3} value={fields.text} maxLength={LIMIT.modText} onChange={(e) => set({ text: e.target.value })} placeholder="Что делает мод, как установить..." className="tl-field resize-none" />
-                      <CharCounter value={fields.text} max={LIMIT.modText} />
-                      <ImageUpload folder="communities" label="Обложка (необязательно)" onUpload={(cover) => set({ cover })} />
-                    </div>
-                  )}
+                  {kind === 'workshop' && <WorkshopForm communityId={target.ID} value={mod} onChange={(patch) => setMod((m) => ({ ...m, ...patch }))} />}
 
                   {error && <div className="tl-warnrow"><span className="t">{error}</span></div>}
 

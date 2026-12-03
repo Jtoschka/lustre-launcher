@@ -9,6 +9,8 @@ export type ModerationType =
   | 'community_post_comment'
   | 'community_image'
   | 'community_workshop'
+  | 'community_artwork'
+  | 'community_guide'
   | 'voice_message'
   | 'community';
 
@@ -67,6 +69,8 @@ const DELETE_PATH: Record<ModerationType, string> = {
   community_post_comment: '/community-post-comments',
   community_image: '/community-images',
   community_workshop: '/community-workshop',
+  community_artwork: '/community-artworks',
+  community_guide: '/community-guides',
   voice_message: '/community-channel-messages',
   community: '/communities',
 };

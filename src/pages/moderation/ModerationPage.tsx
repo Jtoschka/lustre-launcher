@@ -9,6 +9,7 @@ import {
   getModerationFeed, getModerationLog, moderateDelete,
   type ModerationItem, type ModerationLogEntry, type ModerationType,
 } from '../../api/moderation';
+import BansPanel from './BansPanel';
 
 const TYPE_LABEL: Record<ModerationType, string> = {
   comment: 'Комментарий в профиле',
@@ -18,6 +19,8 @@ const TYPE_LABEL: Record<ModerationType, string> = {
   community_post_comment: 'Ответ в обсуждении',
   community_image: 'Изображение',
   community_workshop: 'Мастерская',
+  community_artwork: 'Иллюстрация',
+  community_guide: 'Руководство',
   voice_message: 'Чат голосового канала',
   community: 'Сообщество',
 };
@@ -31,6 +34,8 @@ const TABS: [ModerationType | 'all', string][] = [
   ['community_post_comment', 'Ответы'],
   ['community_image', 'Изображения'],
   ['community_workshop', 'Мастерская'],
+  ['community_artwork', 'Иллюстрации'],
+  ['community_guide', 'Руководства'],
   ['voice_message', 'Чаты каналов'],
   ['community', 'Сообщества'],
 ];
@@ -41,7 +46,7 @@ const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-dig
  *  сообществ с удалением, плюс журнал удалений. Доступ — moderator, manager, admin. */
 export default function ModerationPage() {
   const { user } = useAuth();
-  const [view, setView] = useState<'feed' | 'log'>('feed');
+  const [view, setView] = useState<'feed' | 'log' | 'bans'>('feed');
   const [type, setType] = useState<ModerationType | 'all'>('all');
 
   if (!canModerate(user?.role)) {
@@ -66,6 +71,7 @@ export default function ModerationPage() {
         <div className="tl-tabs">
           <button className={`tl-tab ${view === 'feed' ? 'active' : ''}`} onClick={() => setView('feed')}>Контент</button>
           <button className={`tl-tab ${view === 'log' ? 'active' : ''}`} onClick={() => setView('log')}>Журнал</button>
+          <button className={`tl-tab ${view === 'bans' ? 'active' : ''}`} onClick={() => setView('bans')}>Баны</button>
         </div>
       </div>
 
@@ -78,6 +84,8 @@ export default function ModerationPage() {
           </div>
           <Feed type={type} />
         </>
+      ) : view === 'bans' ? (
+        <BansPanel />
       ) : (
         <Log />
       )}
@@ -162,7 +170,10 @@ function ItemCard({ it, onDelete }: { it: ModerationItem; onDelete: () => void }
   const name = author?.profile?.display_name || author?.username || 'Пользователь';
   const avatar = author?.profile?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${author?.username || author?.id}`;
   // у обсуждения ссылка — на само обсуждение, у остального — на место, где лежит контент
-  const link = it.type === 'community_post' ? `/community/${it.context_id}/post/${it.id}` : contextLink(it);
+  const link = it.type === 'community_post' ? `/community/${it.context_id}/post/${it.id}`
+    : it.type === 'community_guide' ? `/community/guide/${it.id}`
+    : it.type === 'community_workshop' ? `/community/workshop/${it.id}`
+    : contextLink(it);
   const where = it.type === 'community' ? '' : it.context_name;
 
   return (

@@ -18,9 +18,14 @@ export type CloudSaveVersion = {
   device_name: string;
   saved_at: string;
   created_at: string;
+  /** закреплённая версия не удаляется при ротации старых */
+  pinned?: boolean;
 };
 
-export type CloudSavesInfo = { enabled: boolean; used: number; quota: number; max_size: number; versions: CloudSaveVersion[] };
+export type CloudSavesInfo = {
+  enabled: boolean; used: number; quota: number; max_size: number; versions: CloudSaveVersion[];
+  max_versions?: number; max_pinned?: number;
+};
 
 export type CloudSavesSummary = {
   enabled: boolean;
@@ -59,6 +64,7 @@ export const formatBytes = (n: number) => (n >= 1 << 30 ? `${(n / (1 << 30)).toF
 export const getCloudSaves = async (gameId: number) => (await api.get<CloudSavesInfo>(`/cloud-saves/${gameId}`)).data;
 export const getCloudSavesSummary = async () => (await api.get<CloudSavesSummary>('/cloud-saves')).data;
 export const deleteCloudSave = (gameId: number, id: number) => api.delete(`/cloud-saves/${gameId}/${id}`);
+export const pinCloudSave = (gameId: number, id: number, pinned: boolean) => api.post(`/cloud-saves/${gameId}/${id}/pin`, { pinned });
 
 // ---------- сведения об игре ----------
 
@@ -177,20 +183,48 @@ export async function beforeLaunch(gameId: number, gameDir: string, confirm: Con
   }
 }
 
+// Подсказка «сохранения не в облаке» для игроков без Pro: не чаще раза в 5 дней и не больше 3 раз
+const NUDGE_KEY = 'lh:cloud-pro-nudge';
+const NUDGE_GAP_MS = 5 * 24 * 3600_000;
+const NUDGE_MAX = 3;
+
+function nudgeDue(): boolean {
+  try {
+    const n = JSON.parse(localStorage.getItem(NUDGE_KEY) || '{}') as { last?: number; count?: number };
+    return (n.count || 0) < NUDGE_MAX && Date.now() - (n.last || 0) > NUDGE_GAP_MS;
+  } catch { return true; }
+}
+
+function markNudged() {
+  try {
+    const n = JSON.parse(localStorage.getItem(NUDGE_KEY) || '{}') as { count?: number };
+    localStorage.setItem(NUDGE_KEY, JSON.stringify({ last: Date.now(), count: (n.count || 0) + 1 }));
+  } catch { /* localStorage недоступен — просто не запоминаем */ }
+}
+
+/** Итог после закрытия игры: proNudge — сохранения есть, но без Pro они только на этом ПК */
+export type AfterExitResult = { proNudge?: { title: string; size: number } };
+
 /** После закрытия игры: сохранения изменились — загрузить новую версию (тихо, с уведомлением) */
-export async function afterGameExit(gameId: number, gameDir: string): Promise<void> {
-  if (!gameId || !cloudSavesAvailable()) return;
+export async function afterGameExit(gameId: number, gameDir: string): Promise<AfterExitResult> {
+  if (!gameId || !cloudSavesAvailable()) return {};
   const st = localState(gameId);
-  if (st.auto === false) return;
+  if (st.auto === false) return {};
   try {
     const meta = await gameMeta(gameId);
     const { best } = await findSaveFolder(gameId, { ...meta, gameDir });
-    if (!best || best.files === 0 || best.fingerprint === st.fingerprint) return;
+    if (!best || best.files === 0 || best.fingerprint === st.fingerprint) return {};
     const info = await getCloudSaves(gameId);
-    if (!info.enabled) return; // без Pro загрузки нет
+    if (!info.enabled) {
+      // без Pro загрузки нет — изредка напоминаем, что сохранения могли бы быть в облаке
+      if (!nudgeDue()) return {};
+      markNudged();
+      return { proNudge: { title: meta.title, size: best.size } };
+    }
     await uploadSaves(gameId, best, gameDir);
     nativeNotify({ title: 'Сохранения в облаке', body: `«${meta.title}»: сохранения загружены в облако`, tag: `lh-cloud-${gameId}`, kind: 'notify' });
   } catch (e) {
     nativeNotify({ title: 'Облачные сохранения', body: apiErrorText(e, 'Не удалось загрузить сохранения в облако'), tag: `lh-cloud-${gameId}`, kind: 'notify' });
   }
+  return {};
 }

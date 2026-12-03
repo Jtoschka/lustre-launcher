@@ -55,6 +55,8 @@ export type Community = {
   creator_id: number;
   creator: CommunityCreator;
   members_count: number;
+  /** в списке сообществ: текущий пользователь владелец или участник (может публиковать) */
+  is_member?: boolean;
   CreatedAt?: string;
 };
 
@@ -77,7 +79,17 @@ export type CommunityPost = Authored & { community_id: number; title: string; co
 /** Ответ в обсуждении */
 export type CommunityPostComment = Authored & { post_id: number; content: string };
 
-export type CommunityDetails = { community: Community; is_member: boolean };
+/** Роль в сообществе: владелец, модератор, участник ('' — не участник) */
+export type CommunityRole = 'owner' | 'moderator' | 'member' | '';
+
+export type CommunityDetails = {
+  community: Community;
+  is_member: boolean;
+  my_role?: CommunityRole;
+  /** Владелец, модератор сообщества или персонал платформы */
+  can_manage?: boolean;
+  is_banned?: boolean;
+};
 
 /** Живые цифры платформы для блока «Активность Lustre» */
 export type CommunityStats = { communities: number; discussions: number; members: number; online_users: number };
@@ -88,9 +100,31 @@ export type FeedCommunityRef = { id: number; name: string; is_adult: boolean };
 export type FeedScreenshot = CommunityImage & { community: FeedCommunityRef };
 
 /** Мод или дополнение в мастерской сообщества */
-export type WorkshopItem = Authored & { community_id: number; title: string; description: string; url: string; image_url: string };
+export type WorkshopItem = Authored & {
+  community_id: number;
+  title: string;
+  /** HTML из редактора (у старых публикаций — простой текст) */
+  description: string;
+  url: string;
+  image_url: string;
+  screenshots?: string[] | null;
+  tags?: string[] | null;
+  version?: string;
+};
+
+export type NewWorkshopItem = Pick<WorkshopItem, 'title' | 'description' | 'url' | 'image_url'> & {
+  screenshots: string[];
+  tags: string[];
+  version: string;
+};
 
 export type FeedWorkshopItem = WorkshopItem & { community: FeedCommunityRef };
+
+/** Иллюстрация (раздел «Иллюстрации и руководства») */
+export type CommunityArtwork = Authored & { community_id: number; title: string; description: string; image_url: string };
+
+/** Руководство: в списке без content, на своей странице — с HTML статьи */
+export type CommunityGuide = Authored & { community_id: number; title: string; summary: string; cover_url: string; content?: string };
 
 /** Идущая сейчас трансляция в голосовом канале */
 export type BroadcastItem = {
@@ -103,7 +137,7 @@ export type BroadcastItem = {
 // ---- Сообщества ----
 
 export const getCommunityStats = () => read<CommunityStats>('/stats/community');
-export const getCommunities = () => read<Community[]>('/communities/');
+export const getCommunities = (filter?: { game_id?: number; limit?: number }) => read<Community[]>('/communities/', filter);
 /** Сообщество и то, состоит ли в нём текущий пользователь */
 export const getCommunity = (id: number) => read<CommunityDetails>(`/communities/${id}`);
 export const createCommunity = (payload: CreateCommunityPayload) => send<Community>('/communities/', payload);
@@ -112,6 +146,20 @@ export const deleteCommunity = (id: number) => drop(`/communities/${id}`);
 export const getCommunityThemes = () => read<CommunityTheme[]>('/themes/');
 /** Игры каталога, к которым можно привязать сообщество */
 export const getCommunityGames = () => read<CommunityGame[]>('/games/');
+
+// ---- Иллюстрации и руководства ----
+
+export const getCommunityArtworks = (communityId: number) => read<CommunityArtwork[]>(`/communities/${communityId}/artworks`);
+export const addCommunityArtwork = (communityId: number, art: Pick<CommunityArtwork, 'title' | 'description' | 'image_url'>) =>
+  send<CommunityArtwork>(`/communities/${communityId}/artworks`, art);
+export const deleteCommunityArtwork = (id: number) => drop(`/community-artworks/${id}`);
+
+export const getCommunityGuides = (communityId: number) => read<CommunityGuide[]>(`/communities/${communityId}/guides`);
+export const getCommunityGuide = (id: number) =>
+  read<{ guide: CommunityGuide; community: Community; is_member: boolean }>(`/community-guides/${id}`);
+export const addCommunityGuide = (communityId: number, guide: Pick<CommunityGuide, 'title' | 'summary' | 'cover_url'> & { content: string }) =>
+  send<CommunityGuide>(`/communities/${communityId}/guides`, guide);
+export const deleteCommunityGuide = (id: number) => drop(`/community-guides/${id}`);
 
 // ---- Приглашения (приватные сообщества) ----
 
@@ -128,18 +176,25 @@ export async function getCommunityInvite(id: number): Promise<string> {
   return (await read<{ invite_code: string }>(`/communities/${id}/invite`)).invite_code;
 }
 
+/** Вступить в публичное сообщество / выйти из сообщества */
+export const joinCommunity = (id: number) => send<{ is_member: boolean; members_count: number }>(`/communities/${id}/join`);
+export const leaveCommunity = (id: number) => send<{ is_member: boolean; members_count: number }>(`/communities/${id}/leave`);
 export const previewInvite = (code: string) => read<InvitePreview>(`/community-invites/${code}`);
 export const joinByInvite = (code: string) => send<Community>(`/community-invites/${code}`);
 
 // ---- Общие ленты ----
 
 export const getScreenshotsFeed = (beforeId?: number) => read<FeedScreenshot[]>('/communities/screenshots', olderThan(beforeId));
-export const getWorkshopFeed = (beforeId?: number) => read<FeedWorkshopItem[]>('/communities/workshop', olderThan(beforeId));
+export const getWorkshopFeed = (beforeId?: number, filter?: { game_id?: number; tag?: string; limit?: number }) =>
+  read<FeedWorkshopItem[]>('/communities/workshop', { ...olderThan(beforeId), ...filter });
+/** Страница мода: всё содержимое, сообщество и можно ли в нём публиковать */
+export const getWorkshopItem = (id: number) =>
+  read<{ item: WorkshopItem; community: Community; is_member: boolean }>(`/community-workshop/${id}`);
 export const getBroadcasts = () => read<BroadcastItem[]>('/communities/broadcasts');
 
 // ---- Мастерская ----
 
-export const addWorkshopItem = (communityId: number, item: Pick<WorkshopItem, 'title' | 'description' | 'url' | 'image_url'>) =>
+export const addWorkshopItem = (communityId: number, item: NewWorkshopItem) =>
   send<WorkshopItem>(`/communities/${communityId}/workshop`, item);
 export const deleteWorkshopItem = (id: number) => drop(`/community-workshop/${id}`);
 
@@ -156,7 +211,7 @@ export const createCommunityPost = (communityId: number, post: Pick<CommunityPos
   send<CommunityPost>(`/communities/${communityId}/posts`, post);
 export const deleteCommunityPost = (postId: number) => drop(`/community-posts/${postId}`);
 /** Обсуждение вместе с сообществом, в котором оно идёт */
-export const getCommunityPost = (postId: number) => read<{ post: CommunityPost; community: Community }>(`/community-posts/${postId}`);
+export const getCommunityPost = (postId: number) => read<{ post: CommunityPost; community: Community; is_member?: boolean }>(`/community-posts/${postId}`);
 
 export const getPostComments = (postId: number) => read<CommunityPostComment[]>(`/community-posts/${postId}/comments`);
 export const addPostComment = (postId: number, content: string) => send<CommunityPostComment>(`/community-posts/${postId}/comments`, { content });
@@ -220,3 +275,45 @@ export type ForumSort = 'popular' | 'discussions' | 'alpha';
 
 export const getForums = (p: { q?: string; sort?: ForumSort; kind?: GameKind; limit: number; offset: number }) =>
   read<{ items: ForumItem[]; total: number }>('/communities/forums', compact(p));
+
+// ---- Участники, модераторы и баны ----
+
+export interface CommunityMember {
+  user_id: number;
+  username: string;
+  display_name: string;
+  avatar_url: string;
+  role: Exclude<CommunityRole, ''>;
+}
+
+export interface CommunityMembersPage {
+  members: CommunityMember[];
+  total: number;
+  my_role: CommunityRole;
+  can_manage: boolean;
+}
+
+export interface CommunityBanEntry {
+  community_id: number;
+  user_id: number;
+  reason: string;
+  created_at: string;
+  user?: { username?: string; profile?: { display_name?: string; avatar_url?: string } };
+  banned_by?: { username?: string; profile?: { display_name?: string } };
+}
+
+export const getCommunityMembers = (id: number, params: { q?: string; limit?: number; offset?: number } = {}) =>
+  read<CommunityMembersPage>(`/communities/${id}/members`, params);
+export const addCommunityModerator = async (id: number, userId: number) => {
+  await api.put(`/communities/${id}/moderators/${userId}`);
+};
+export const removeCommunityModerator = (id: number, userId: number) => drop(`/communities/${id}/moderators/${userId}`);
+export const kickCommunityMember = (id: number, userId: number) => send<{ ok: boolean }>(`/communities/${id}/kick/${userId}`);
+export const banCommunityMember = (id: number, userId: number, reason = '') =>
+  send<{ ok: boolean }>(`/communities/${id}/bans/${userId}`, { reason });
+export const unbanCommunityMember = (id: number, userId: number) => drop(`/communities/${id}/bans/${userId}`);
+export const getCommunityBans = (id: number) => read<CommunityBanEntry[]>(`/communities/${id}/bans`);
+
+/** Непрочитанное в каналах по сообществам пользователя */
+export interface CommunityUnread { community_id: number; unread: number; mentions: number }
+export const getCommunitiesUnread = () => read<CommunityUnread[]>('/communities/unread');

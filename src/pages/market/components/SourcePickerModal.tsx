@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Download, HardDrive, Globe, Loader2, Users, Radio } from "lucide-react";
+import { X, Download, HardDrive, Globe, Loader2, Users, Radio, Paperclip, ExternalLink, ChevronDown } from "lucide-react";
 import MarqueeText from "../../../components/ui/MarqueeText";
 import { getTorrentHealth, type LiveHealth, type SourceHealth } from "../../../api/torrentHealth";
+import { useDialog } from "../../../components/Dialogs";
+import { extraAction, extraLinkOk, getSourceExtra, type SourceExtra } from "../../../utils/sourceExtra";
+import { orderNewestFirst, type VersionedSource } from "../../../utils/sourceVersions";
 
 /** Пока окно открыто, лаунчер переспрашивает трекеры не чаще — трекеры ограничивают частоту scrape */
 const LIVE_REFRESH_MS = 30_000;
 
-export interface DownloadSource {
+export interface DownloadSource extends VersionedSource {
   id?: number;
   kind?: 'torrent' | 'direct' | 'pixeldrain' | 'itch' | 'mega' | 'mediafire' | 'browser';
   label?: string;
@@ -15,6 +18,76 @@ export interface DownloadSource {
   url?: string;
   size?: string;
   sort_order?: number;
+  /** описание источника: что в раздаче, версия, как ставить */
+  description?: string;
+  /** доп. файлы источника: русификатор, патч, DLC — качаются как игра, но не ставятся (utils/sourceExtra.ts) */
+  extras?: SourceExtra[] | null;
+}
+
+export type { SourceExtra };
+
+const isHttp = (u?: string) => !!u && /^https?:\/\//i.test(u);
+
+/** Описание источника: длинное — свёрнуто до двух строк, разворачивается по кнопке */
+function SourceDescription({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 140 || text.split('\n').length > 2;
+  return (
+    <div className="border border-t-0 border-[var(--line)] px-4 py-2.5">
+      <p className={`tl-term text-[15px] tl-muted whitespace-pre-line break-words ${long && !open ? 'line-clamp-2' : ''}`}>{text}</p>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="tl-head mt-1.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--muted-2)] hover:text-accent cursor-pointer"
+        >
+          <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} /> {open ? 'Свернуть' : 'Развернуть'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Доп. файлы под строкой источника: кнопка качает файл в «Загрузки» или открывает ссылку */
+function SourceExtras({ extras, gameTitle }: { extras: SourceExtra[]; gameTitle: string }) {
+  const dlg = useDialog();
+  const [busy, setBusy] = useState(-1);
+  const get = async (e: SourceExtra, i: number) => {
+    if (busy >= 0) return;
+    setBusy(i);
+    try { await getSourceExtra(e, gameTitle, dlg); } finally { setBusy(-1); }
+  };
+  return (
+    <div className="border border-t-0 border-[var(--line)] px-4 py-3 space-y-2.5 bg-[rgb(var(--accent-rgb)/.02)]">
+      <p className="tl-head text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--muted-2)] flex items-center gap-1.5">
+        <Paperclip size={11} /> Дополнительные файлы
+      </p>
+      {extras.map((e, i) => (
+        <div key={i} className="flex items-start gap-3">
+          {isHttp(e.image_url) ? (
+            <img src={e.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="w-14 h-14 shrink-0 object-cover border border-[var(--line)]" />
+          ) : (
+            <span className="w-14 h-14 shrink-0 border border-[var(--line)] flex items-center justify-center text-[var(--muted-2)]"><Paperclip size={16} /></span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="tl-head text-[11px] font-bold uppercase tracking-[0.1em] text-white block truncate">{e.title || 'Дополнительный файл'}</span>
+            {e.description && <span className="tl-term text-[14px] tl-muted mt-0.5 block whitespace-pre-line line-clamp-3">{e.description}</span>}
+          </span>
+          <button
+            type="button"
+            onClick={() => void get(e, i)}
+            disabled={busy >= 0}
+            title={e.kind === 'torrent' ? 'Скачать через торрент' : e.url}
+            className="tl-btn ghost !py-1.5 !px-2.5 !text-[11px] shrink-0"
+          >
+            {busy === i ? <Loader2 size={12} className="animate-spin" /> : e.kind && e.kind !== 'browser' ? <Download size={12} /> : <ExternalLink size={12} />}
+            {extraAction(e)}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 interface Props {
@@ -144,6 +217,9 @@ const SourcePickerModal = ({ open, gameId, gameTitle, sources, onPick, onClose }
 
   if (!open) return null;
 
+  // Самая свежая версия раздачи (вышла позже остальных) — первой, с пометкой «Новейшая»
+  const { list, newest } = orderNewestFirst(sources);
+
   // Портал в body: иначе фиксированный оверлей ограничивается
   // родителем с transform/overflow и не покрывает весь экран.
   return createPortal(
@@ -165,47 +241,66 @@ const SourcePickerModal = ({ open, gameId, gameTitle, sources, onPick, onClose }
         </div>
 
         <div className="custom-scrollbar space-y-2.5 overflow-y-auto pr-1">
-          {sources.map((s, i) => {
+          {list.map((s, i) => {
             const kind = s.kind || 'torrent';
             const isTorrent = kind === 'torrent';
+            const extras = (s.extras || []).filter((e) => !!e && extraLinkOk(e));
             return (
-              <button
-                key={s.id ?? i}
-                onClick={() => onPick(s)}
-                className="w-full text-left px-4 py-4 border border-[var(--line)] hover:border-[var(--line-2)] hover:bg-[rgb(var(--accent-rgb)/.05)] transition-colors flex items-center justify-between gap-4 cursor-pointer"
-              >
-                <span className="flex items-center gap-4 min-w-0 flex-1">
-                  <span className="w-11 h-11 shrink-0 border border-[var(--line)] bg-[rgb(var(--accent-rgb)/.06)] flex items-center justify-center">
+              <div key={s.id ?? i}>
+                <button
+                  onClick={() => onPick(s)}
+                  className={`w-full text-left px-4 py-4 border transition-colors flex items-center justify-between gap-4 cursor-pointer hover:bg-[rgb(var(--accent-rgb)/.05)] ${
+                    s === newest ? 'border-emerald-400/60 hover:border-emerald-400 bg-emerald-400/[.04]' : 'border-[var(--line)] hover:border-[var(--line-2)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-4 min-w-0 flex-1">
+                    <span className="w-11 h-11 shrink-0 border border-[var(--line)] bg-[rgb(var(--accent-rgb)/.06)] flex items-center justify-center">
+                      {isTorrent ? (
+                        <Download size={18} className="text-accent" />
+                      ) : (
+                        <Globe size={18} className="text-violet" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2 min-w-0">
+                        {s === newest && (
+                          <span
+                            className="tl-head shrink-0 border border-emerald-400/70 bg-emerald-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-300"
+                            title="Самая свежая версия раздачи"
+                          >
+                            Новейшая
+                          </span>
+                        )}
+                        <MarqueeText
+                          text={s.label || `Источник ${i + 1}`}
+                          className="tl-head text-[12px] font-bold uppercase tracking-[0.12em] text-white min-w-0"
+                        />
+                      </span>
+                      <MarqueeText
+                        text={s.origin_version ? `${sourceLabel(kind, s.url)} · версия ${s.origin_version}` : sourceLabel(kind, s.url)}
+                        className="tl-term text-[15px] tl-muted mt-1"
+                      />
+                    </span>
+                  </span>
+
+                  <span className="flex items-center gap-3 shrink-0">
+                    {s.size && (
+                      <span className="tl-term text-[15px] text-[var(--muted-2)] flex items-center gap-1.5">
+                        <HardDrive size={13} /> {s.size}
+                      </span>
+                    )}
                     {isTorrent ? (
-                      <Download size={18} className="text-accent" />
+                      <Health live={s.magnet_uri ? live[s.magnet_uri] : undefined} server={serverFor(s)} checking={checking} />
                     ) : (
-                      <Globe size={18} className="text-violet" />
+                      <span className="tl-head text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--muted-2)] border border-[var(--line)] px-2 py-1">
+                        сервис
+                      </span>
                     )}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <MarqueeText
-                      text={s.label || `Источник ${i + 1}`}
-                      className="tl-head text-[12px] font-bold uppercase tracking-[0.12em] text-white"
-                    />
-                    <MarqueeText text={sourceLabel(kind, s.url)} className="tl-term text-[15px] tl-muted mt-1" />
-                  </span>
-                </span>
-
-                <span className="flex items-center gap-3 shrink-0">
-                  {s.size && (
-                    <span className="tl-term text-[15px] text-[var(--muted-2)] flex items-center gap-1.5">
-                      <HardDrive size={13} /> {s.size}
-                    </span>
-                  )}
-                  {isTorrent ? (
-                    <Health live={s.magnet_uri ? live[s.magnet_uri] : undefined} server={serverFor(s)} checking={checking} />
-                  ) : (
-                    <span className="tl-head text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--muted-2)] border border-[var(--line)] px-2 py-1">
-                      сервис
-                    </span>
-                  )}
-                </span>
-              </button>
+                </button>
+                {s.description?.trim() && <SourceDescription text={s.description.trim()} />}
+                {extras.length > 0 && <SourceExtras extras={extras} gameTitle={gameTitle} />}
+              </div>
             );
           })}
         </div>

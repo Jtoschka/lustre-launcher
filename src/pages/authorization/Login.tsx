@@ -16,6 +16,7 @@ import {
   type ConsentState,
 } from './ui'
 import api from '../../api'
+import { apiErrorMessage } from '../../api/errors'
 import { allDeviceTokens, saveDeviceToken } from '../../api/deviceTokens'
 import type { OAuthResultData } from '../../api/oauth'
 import { useAuth } from '../../context/AuthContext'
@@ -102,7 +103,7 @@ export default function Login() {
     if (err.response?.status === 429 && data?.retry_after) {
       cooldown.start(data.retry_after);
     }
-    return data?.error || fallback;
+    return apiErrorMessage(err, fallback);
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -164,7 +165,7 @@ export default function Login() {
         setCode('');
         setStep('verify');
       } else {
-        setError(handleError(err, 'Ошибка соединения'));
+        setError(handleError(err, 'Не удалось войти'));
       }
     } finally {
       setIsLoading(false);

@@ -171,7 +171,8 @@
 
 .tl-gcard { position: relative; border: 1px solid var(--line); background: var(--panel); transition: .15s; cursor: pointer; }
 .tl-gcard:hover { border-color: var(--line-2); box-shadow: 0 0 0 1px var(--line-2); }
-.tl-gcard .thumb { position: relative; aspect-ratio: 16/9; overflow: hidden; }
+/* пропорция Steam-обложек (header_image 460×215): при 16/9 object-cover срезал ~8% с каждого края */
+.tl-gcard .thumb { position: relative; aspect-ratio: 460/215; overflow: hidden; }
 .tl-gcard .thumb img { width: 100%; height: 100%; object-fit: cover; filter: saturate(.9) contrast(1.08); }
 .tl-gcard .thumb::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(6,3,9,.98), transparent 55%); }
 .tl-gcard .badges2 { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 2; }

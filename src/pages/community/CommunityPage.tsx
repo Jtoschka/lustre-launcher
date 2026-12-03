@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  buildInviteLink, deleteCommunity, getCommunities, getCommunityInvite, getCommunityStats,
+  buildInviteLink, deleteCommunity, getCommunities, getCommunityInvite, getCommunityStats, getCommunitiesUnread,
   type Community, type CommunityStats,
 } from '../../api/community';
 import { useAuth } from '../../context/AuthContext';
@@ -59,6 +59,16 @@ export default function CommunityPage() {
   const [params, setParams] = useSearchParams();
   const tab = FEED_TABS.includes(params.get('tab') as CommunityFeedKind) ? (params.get('tab') as string) : 'trending';
   const [communities, setCommunities] = useState<Community[]>([]);
+  const [unread, setUnread] = useState<Record<number, { unread: number; mentions: number }>>({});
+  // непрочитанное в каналах сообществ, где пользователь состоит
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    getCommunitiesUnread()
+      .then((list) => { if (alive) setUnread(Object.fromEntries(list.map((u) => [u.community_id, u]))); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [user]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
@@ -178,6 +188,7 @@ export default function CommunityPage() {
                 onDelete={remove}
                 onInvite={showInvite}
                 onOpen={(c) => navigate(`/community/${c.ID}`)}
+                unread={unread}
                 pageSize={pageSize}
                 onChangePageSize={resize}
               />

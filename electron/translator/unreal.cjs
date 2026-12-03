@@ -6,8 +6,14 @@
 // по тем же путям: движок монтирует *_P.pak поверх основных паков, и английский заменяется русским.
 // Оригинальные файлы игры не меняются; откат = удалить патч.
 //
+// Зашифрованные паки (AES-256, ECB — как в UE) читаются по ключу игры: ручной ввод в панели
+// перевода или поле pak_aes_key игры в каталоге. Верность ключа проверяется расшифровкой индекса
+// (SHA-1 индекса в футере, запасной признак — точка монтирования). Патч пишется незашифрованным:
+// движок монтирует такой _P-пак поверх зашифрованных, оригиналы не трогаются.
+// Текст (.locres) и в UE5 с IoStore лежит в обычных .pak — .utoc/.ucas хранят только ассеты.
+//
 // Ограничения (проверяются заранее, с понятной причиной в ошибке):
-//   - зашифрованный индекс пака (AES) — без ключа не прочитать;
+//   - зашифрованный пак без ключа (или с неверным ключом) — текст не прочитать;
 //   - подписанные паки (.sig рядом) — неподписанный патч игра не смонтирует;
 //   - locres, сжатые Oodle — проприетарный формат без открытого декодера (UE 4.27+/UE5 по умолчанию).
 const fs = require('node:fs')
@@ -46,6 +52,46 @@ function detect(root) {
     }
   }
   return null
+}
+
+// --- AES ---
+
+// Ключ: 0x + 64 hex (как в сообществе моддеров), просто 64 hex или base64 (как в Crypto.json движка)
+function parseAesKey(s) {
+  if (!s) return null
+  if (Buffer.isBuffer(s)) return s.length === 32 ? s : null
+  const t = String(s).trim().replace(/\s+/g, '')
+  if (/^(0x)?[0-9a-f]{64}$/i.test(t)) return Buffer.from(t.replace(/^0x/i, ''), 'hex')
+  if (/^[A-Za-z0-9+/]{43}=$/.test(t)) {
+    const b = Buffer.from(t, 'base64')
+    if (b.length === 32) return b
+  }
+  return null
+}
+const formatAesKey = (key) => '0x' + key.toString('hex').toUpperCase()
+
+const align16 = (n) => (n + 15) & ~15
+
+// UE шифрует блоками по 16 байт без набивки (размеры уже выровнены); хвост, если он есть, не трогаем
+function aesCrypt(buf, key, decrypt) {
+  const n = buf.length & ~15
+  if (!n) return Buffer.from(buf)
+  const c = decrypt ? crypto.createDecipheriv('aes-256-ecb', key, null) : crypto.createCipheriv('aes-256-ecb', key, null)
+  c.setAutoPadding(false)
+  const out = Buffer.concat([c.update(buf.subarray(0, n)), c.final()])
+  return n === buf.length ? out : Buffer.concat([out, buf.subarray(n)])
+}
+const aesDecrypt = (buf, key) => aesCrypt(buf, key, true)
+const aesEncrypt = (buf, key) => aesCrypt(Buffer.concat([buf, Buffer.alloc(align16(buf.length) - buf.length)]), key, false)
+
+// Индекс расшифрован верно: совпал SHA-1 из футера или хотя бы точка монтирования похожа на путь
+function indexValid(buf, hash) {
+  if (hash && sha1(buf).equals(hash)) return true
+  if (buf.length < 8) return false
+  const n = buf.readInt32LE(0)
+  if (n < 2 || n > 1024 || 4 + n > buf.length) return false
+  const s = buf.toString('latin1', 4, 4 + n - 1)
+  return buf[4 + n - 1] === 0 && /^(\.\.\/|\/)[\x20-\x7e]*$/.test(s)
 }
 
 // --- чтение пака ---
@@ -89,7 +135,8 @@ function readFooter(fd, size) {
     }
     const v8a = version === 8 && methods.length === 4
     if (version < 8) methods.push('Zlib', 'Gzip', 'Oodle') // до v8 методы — фиксированные флаги
-    return { version, v8a, indexOffset, indexSize, encrypted: version >= 4 && tail[i - 1] === 1, methods, footerPos: size - tailLen + i }
+    const indexHash = Buffer.from(tail.subarray(i + 24, i + 44))
+    return { version, v8a, indexOffset, indexSize, indexHash, encrypted: version >= 4 && tail[i - 1] === 1, methods, footerPos: size - tailLen + i }
   }
   return null
 }
@@ -144,15 +191,22 @@ function decodeEntry(buf, at) {
   return { offset, csize, usize, method, blocks, encrypted, relative: true }
 }
 
-// Каталог пака: { version, methods, mount, files: Map<путь от ../../../, entry> }
-function readPak(file) {
+// Каталог пака: { version, methods, mount, key, files: Map<путь от ../../../, entry> }
+// key — AES-ключ игры (Buffer) или null; без него у пака с зашифрованным индексом error: 'encrypted',
+// с неверным — error: 'bad-key'
+function readPak(file, key = null) {
   const fd = fs.openSync(file, 'r')
   try {
     const size = fs.fstatSync(fd).size
     const foot = readFooter(fd, size)
     if (!foot) return { error: 'not-pak' }
-    if (foot.encrypted) return { ...foot, error: 'encrypted' }
-    const idx = readAt(fd, foot.indexOffset, foot.indexSize)
+    if (foot.encrypted && !key) return { ...foot, error: 'encrypted' }
+    const readIndex = (off, len) => {
+      const b = readAt(fd, off, len)
+      return foot.encrypted ? aesDecrypt(b, key) : b
+    }
+    const idx = readIndex(foot.indexOffset, foot.indexSize)
+    if (foot.encrypted && !indexValid(idx, foot.indexHash)) return { ...foot, error: 'bad-key' }
     const r = new Reader(idx)
     const mount = r.fstring()
     const count = r.i32()
@@ -174,7 +228,7 @@ function readPak(file) {
       const plain = []
       for (let i = 0; i < plainCount; i++) plain.push(readLegacyEntry(r, foot.version, foot.v8a))
       if (fdiOff < 0) return { ...foot, error: 'no-directory' }
-      const fr = new Reader(readAt(fd, fdiOff, fdiSize))
+      const fr = new Reader(readIndex(fdiOff, fdiSize))
       const dirs = fr.i32()
       for (let d = 0; d < dirs; d++) {
         const dir = fr.fstring()
@@ -187,26 +241,49 @@ function readPak(file) {
         }
       }
     }
-    return { ...foot, mount, files }
+    return { ...foot, mount, files, key }
   } finally {
     fs.closeSync(fd)
   }
 }
 
+// Проверка ключа без разбора всего каталога: расшифровать индекс одного пака.
+// Результат кэшируется (статус панели спрашивают при каждом открытии страницы игры).
+const keyCache = new Map()
+function keyFits(file, key) {
+  let st
+  try { st = fs.statSync(file) } catch { return false }
+  const id = `${file}|${st.size}|${st.mtimeMs}|${key.toString('hex')}`
+  if (keyCache.has(id)) return keyCache.get(id)
+  let ok = false
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const foot = readFooter(fd, st.size)
+      ok = !!foot && (!foot.encrypted || indexValid(aesDecrypt(readAt(fd, foot.indexOffset, foot.indexSize), key), foot.indexHash))
+    } finally { fs.closeSync(fd) }
+  } catch { ok = false }
+  if (keyCache.size > 200) keyCache.clear()
+  keyCache.set(id, ok)
+  return ok
+}
+
 function readEntry(file, pak, e) {
-  if (e.encrypted) throw new Error('файл в паке зашифрован')
+  if (e.encrypted && !pak.key) throw Object.assign(new Error('файл в паке зашифрован (AES)'), { code: 'encrypted' })
+  // зашифрованные данные лежат блоками по 16 байт: читаем с выравниванием, расшифровываем, обрезаем
+  const read = (fd, pos, len) => e.encrypted ? aesDecrypt(readAt(fd, pos, align16(len)), pak.key).subarray(0, len) : readAt(fd, pos, len)
   const fd = fs.openSync(file, 'r')
   try {
     if (!e.method) {
       // данные идут после копии заголовка записи
       const head = pak.version >= 3 ? (pak.v8a ? 50 : 53) : 56
-      return readAt(fd, e.offset + head, e.usize)
+      return read(fd, e.offset + head, e.usize)
     }
     const name = (pak.methods[e.method - 1] || '').toLowerCase()
     const parts = []
     for (const [s, en] of e.blocks) {
       const start = e.relative ? e.offset + s : s
-      const chunk = readAt(fd, start, en - s)
+      const chunk = read(fd, start, en - s)
       if (name === 'zlib') parts.push(zlib.inflateSync(chunk))
       else if (name === 'gzip') parts.push(zlib.gunzipSync(chunk))
       else throw Object.assign(new Error(`сжатие ${pak.methods[e.method - 1] || '?'}`), { code: 'compression', method: pak.methods[e.method - 1] })
@@ -309,18 +386,41 @@ const sha1 = (b) => crypto.createHash('sha1').update(b).digest()
 function u32b(v) { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return b }
 function u64b(v) { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b }
 
-// FPakEntry без сжатия; offset — 0 в копии перед данными и настоящий в индексе
-function entryBytes(offset, size, hash, version, v8a) {
-  const parts = [u64b(offset), u64b(size), u64b(size), v8a ? Buffer.from([0]) : u32b(0)]
+// Запись FPakEntry. e = { offset, csize, usize, method, hash, blocks: [[начало, конец] от начала записи],
+// blockSize, encrypted }. offset — 0 в копии перед данными и настоящий в индексе; блоки до v5 — абсолютные
+function entryBytes(e, offset, version, v8a) {
+  const parts = [u64b(offset), u64b(e.csize), u64b(e.usize), v8a ? Buffer.from([e.method]) : u32b(e.method)]
   if (version < 3) parts.push(u64b(0))
-  parts.push(hash)
-  if (version >= 3) parts.push(Buffer.from([0]), u32b(0))
+  parts.push(e.hash)
+  if (version >= 3) {
+    if (e.method) {
+      const base = version >= 5 ? 0 : e.offset
+      parts.push(u32b(e.blocks.length))
+      for (const [s, en] of e.blocks) parts.push(u64b(base + s), u64b(base + en))
+    }
+    parts.push(Buffer.from([e.encrypted ? 1 : 0]), u32b(e.method ? e.blockSize : 0))
+  }
   return Buffer.concat(parts)
 }
 
-function encodedEntry(offset, size) {
-  const flags = (1 << 31) * (offset <= 0xffffffff ? 1 : 0) + (1 << 30) + (1 << 29)
-  return Buffer.concat([u32b(flags >>> 0), offset <= 0xffffffff ? u32b(offset) : u64b(offset), u32b(size)])
+// Закодированная запись v10+ (обратная decodeEntry / FPakFile::EncodePakEntry)
+function encodedEntry(e) {
+  const nb = e.method ? e.blocks.length : 0
+  const off32 = e.offset <= 0xffffffff
+  const us32 = e.usize <= 0xffffffff
+  const cs32 = e.csize <= 0xffffffff
+  const bs = e.method ? e.blockSize >>> 11 : 0
+  const big = !!e.method && (bs >= 0x3f || (e.blockSize & 0x7ff) !== 0)
+  const v = (off32 ? 2 ** 31 : 0) + (us32 ? 2 ** 30 : 0) + (cs32 ? 2 ** 29 : 0) + e.method * 2 ** 23 +
+    (e.encrypted ? 2 ** 22 : 0) + nb * 64 + (big ? 0x3f : bs)
+  const parts = [u32b(v)]
+  if (big) parts.push(u32b(e.blockSize))
+  parts.push(off32 ? u32b(e.offset) : u64b(e.offset), us32 ? u32b(e.usize) : u64b(e.usize))
+  if (e.method) {
+    parts.push(cs32 ? u32b(e.csize) : u64b(e.csize))
+    if (nb && !(nb === 1 && !e.encrypted)) for (const [s, en] of e.blocks) parts.push(u32b(en - s))
+  }
+  return Buffer.concat(parts)
 }
 
 function fnv64Path(p, seed) {
@@ -332,40 +432,69 @@ function fnv64Path(p, seed) {
   return h
 }
 
-// files: [{ path: 'Proj/Content/Localization/Game/en/Game.locres', data: Buffer }] → Buffer пака
-function writePak(files, gameVersion, v8a = false) {
+const BLOCK = 0x10000
+
+// files: [{ path: 'Proj/Content/Localization/Game/en/Game.locres', data: Buffer }] → Buffer пака.
+// Патч перевода пишется без сжатия и шифрования; key (AES) и compress (zlib) нужны тестам —
+// собрать пак «как у игры» и проверить чтение.
+function writePak(files, gameVersion, v8a = false, { key = null, compress = false } = {}) {
   // v12 пишем как v11 (движок читает старые версии), v10 — как v8 (5 методов сжатия)
   const version = gameVersion >= 11 ? 11 : gameVersion === 10 ? 8 : Math.max(3, gameVersion)
+  v8a = v8a && version === 8
+  if (key && version < 4) throw new Error('шифрование паков появилось в v4')
   files = [...files].sort((a, b) => a.path.localeCompare(b.path))
+  const pad = (b) => key ? Buffer.concat([b, Buffer.alloc(align16(b.length) - b.length)]) : b
+  const seal = (b) => key ? aesEncrypt(b, key) : b
   const parts = []
   let pos = 0
   const entries = []
   for (const f of files) {
-    const hash = sha1(f.data)
-    const head = entryBytes(0, f.data.length, hash, version, v8a && version === 8)
-    entries.push({ path: f.path, offset: pos, size: f.data.length, hash })
-    parts.push(head, f.data)
-    pos += head.length + f.data.length
+    const e = { path: f.path, offset: pos, usize: f.data.length, csize: f.data.length, method: 0, blocks: null, blockSize: 0, encrypted: !!key, hash: sha1(f.data) }
+    let body
+    if (compress && f.data.length) {
+      const chunks = []
+      for (let i = 0; i < f.data.length; i += BLOCK) chunks.push(zlib.deflateSync(f.data.subarray(i, i + BLOCK)))
+      e.method = 1
+      e.blockSize = BLOCK
+      e.blocks = chunks.map(() => [0, 0])
+      let at = entryBytes(e, 0, version, v8a).length
+      const stored = []
+      e.blocks = chunks.map((c) => {
+        const data = seal(c)
+        const b = [at, at + c.length]
+        stored.push(data)
+        at += data.length
+        return b
+      })
+      body = Buffer.concat(stored)
+      e.csize = body.length
+    } else {
+      body = seal(f.data)
+    }
+    const head = entryBytes(e, 0, version, v8a)
+    entries.push(e)
+    parts.push(head, body)
+    pos += head.length + body.length
   }
   const indexOffset = pos
   let index
   let secondary = []
   if (version < 10) {
     const ip = [fstringBytes(MOUNT), u32b(entries.length)]
-    for (const e of entries) ip.push(fstringBytes(e.path), entryBytes(e.offset, e.size, e.hash, version, v8a && version === 8))
-    index = Buffer.concat(ip)
+    for (const e of entries) ip.push(fstringBytes(e.path), entryBytes(e, e.offset, version, v8a))
+    index = pad(Buffer.concat(ip))
   } else {
     const enc = []
     const offs = []
     let encLen = 0
-    for (const e of entries) { const b = encodedEntry(e.offset, e.size); offs.push(encLen); enc.push(b); encLen += b.length }
+    for (const e of entries) { const b = encodedEntry(e); offs.push(encLen); enc.push(b); encLen += b.length }
     const encBuf = Buffer.concat(enc)
     const seed = 0
     // Индекс хэшей путей
     const phi = [u32b(entries.length)]
     entries.forEach((e, i) => { const h = Buffer.alloc(8); h.writeBigUInt64LE(fnv64Path(e.path, seed)); phi.push(h, u32b(offs[i])) })
     phi.push(u32b(0))
-    const phiBuf = Buffer.concat(phi)
+    const phiBuf = pad(Buffer.concat(phi))
     // Полный индекс каталогов (как у repak: каталоги с родителями до корня)
     const dirs = new Map()
     entries.forEach((e, i) => {
@@ -386,48 +515,66 @@ function writePak(files, gameVersion, v8a = false) {
       fdi.push(fstringBytes(d), u32b(dirs.get(d).length))
       for (const [name, off] of dirs.get(d)) fdi.push(fstringBytes(name), u32b(off))
     }
-    const fdiBuf = Buffer.concat(fdi)
+    const fdiBuf = pad(Buffer.concat(fdi))
     const mountB = fstringBytes(MOUNT)
     const headLen = mountB.length + 4 + 8 + 4 + 36 + 4 + 36 + 4 + encBuf.length + 4
-    const phiOff = indexOffset + headLen
+    // с шифрованием каждый индекс выровнен по 16 байт, хэши — от расшифрованных данных с выравниванием
+    const phiOff = indexOffset + (key ? align16(headLen) : headLen)
     const fdiOff = phiOff + phiBuf.length
-    index = Buffer.concat([
+    index = pad(Buffer.concat([
       mountB, u32b(entries.length), u64b(seed),
       u32b(1), u64b(phiOff), u64b(phiBuf.length), sha1(phiBuf),
       u32b(1), u64b(fdiOff), u64b(fdiBuf.length), sha1(fdiBuf),
       u32b(encBuf.length), encBuf, u32b(0),
-    ])
-    secondary = [phiBuf, fdiBuf]
+    ]))
+    secondary = [seal(phiBuf), seal(fdiBuf)]
   }
   const footer = []
   if (version >= 7) footer.push(Buffer.alloc(16))
-  if (version >= 4) footer.push(Buffer.from([0]))
+  if (version >= 4) footer.push(Buffer.from([key ? 1 : 0]))
   footer.push(u32b(PAK_MAGIC), u32b(version), u64b(indexOffset), u64b(index.length), sha1(index))
   if (version === 9) footer.push(Buffer.from([0]))
-  if (version >= 8) footer.push(Buffer.alloc(32 * (v8a && version === 8 ? 4 : 5)))
-  return Buffer.concat([...parts, index, ...secondary, ...footer])
+  if (version >= 8) {
+    const methods = Buffer.alloc(32 * (v8a ? 4 : 5))
+    if (compress) methods.write('Zlib', 0, 'latin1')
+    footer.push(methods)
+  }
+  return Buffer.concat([...parts, seal(index), ...secondary, ...footer])
 }
 
 // --- API движка ---
 
-// Заведомо невозможный перевод видно без чтения файлов: подпись и шифрование паков
+// Заведомо невозможный перевод видно без чтения файлов: подпись паков
 function precheck(ctx) {
   if (ctx.signed) return 'Игра проверяет подпись своих паков — патч с переводом она не загрузит.'
-  let encrypted = 0
-  for (const name of ctx.paks) {
-    try {
-      const fd = fs.openSync(path.join(ctx.paksDir, name), 'r')
-      try { if (readFooter(fd, fs.fstatSync(fd).size)?.encrypted) encrypted++ } finally { fs.closeSync(fd) }
-    } catch { /* пропускаем */ }
-  }
-  if (encrypted && encrypted === ctx.paks.length) return 'Паки игры зашифрованы — без ключа текст не прочитать.'
   return null
 }
+
+// Шифрование паков для панели перевода (ctx.aesKey — ключ игры или null):
+// null — зашифрованных индексов нет; иначе { encrypted, total, keyState }:
+// 'none' — ключа нет, 'ok' — ключ расшифровал индекс хотя бы одного пака, 'bad' — ни одного
+function encryption(ctx) {
+  const files = []
+  for (const name of ctx.paks) {
+    const file = path.join(ctx.paksDir, name)
+    try {
+      const fd = fs.openSync(file, 'r')
+      try { if (readFooter(fd, fs.fstatSync(fd).size)?.encrypted) files.push(file) } finally { fs.closeSync(fd) }
+    } catch { /* пропускаем */ }
+  }
+  if (!files.length) return null
+  const keyState = !ctx.aesKey ? 'none' : files.some(f => keyFits(f, ctx.aesKey)) ? 'ok' : 'bad'
+  return { encrypted: files.length, total: ctx.paks.length, keyState }
+}
+
+const keyError = (message, code) => Object.assign(new Error(message), { code })
+const NEED_KEY = 'Паки игры зашифрованы (AES) — укажите ключ игры, чтобы прочитать текст.'
+const BAD_KEY = 'Ключ не подходит к пакам игры: индекс не расшифровывается. Проверьте ключ.'
 
 const LOCRES_RE = /^(.+\/Content\/Localization\/([^/]+))\/([^/]+)\/\2\.locres$/i
 
 function scanPaks(ctx) {
-  const problems = { encrypted: [], compression: new Set(), notPak: [] }
+  const problems = { encrypted: [], badKey: [], compression: new Set(), notPak: [] }
   const locres = new Map() // путь → { pakFile, pak, entry }
   const locmeta = new Map()
   let maxVersion = 0
@@ -435,8 +582,9 @@ function scanPaks(ctx) {
   for (const name of ctx.paks) {
     const file = path.join(ctx.paksDir, name)
     let pak
-    try { pak = readPak(file) } catch { problems.notPak.push(name); continue }
+    try { pak = readPak(file, ctx.aesKey || null) } catch { problems.notPak.push(name); continue }
     if (pak.error === 'encrypted') { problems.encrypted.push(name); continue }
+    if (pak.error === 'bad-key') { problems.badKey.push(name); continue }
     if (pak.error) { problems.notPak.push(name); continue }
     if (pak.version >= maxVersion) { maxVersion = pak.version; v8a = !!pak.v8a }
     for (const [p, e] of pak.files) {
@@ -474,7 +622,8 @@ function extract(ctx) {
   if (ctx.signed) throw new Error('Игра проверяет подпись своих паков (.sig) — патч с переводом она не загрузит.')
   const scan = scanPaks(ctx)
   if (!scan.locres.size) {
-    if (scan.problems.encrypted.length) throw new Error('Паки игры зашифрованы (AES) — без ключа текст не прочитать.')
+    if (scan.problems.badKey.length) throw keyError(BAD_KEY, 'bad-key')
+    if (scan.problems.encrypted.length) throw keyError(NEED_KEY, 'need-key')
     throw new Error('В игре нет файлов локализации (.locres) — её текст не собран в таблицы перевода, этот способ не подходит.')
   }
   const targets = pickTargets(scan)
@@ -484,12 +633,17 @@ function extract(ctx) {
   const errors = []
   for (const t of targets) {
     const src = scan.locres.get(t.path)
-    let buf
-    try { buf = readEntry(src.file, src.pak, src.e) } catch (e) {
+    let buf, parsed
+    try {
+      buf = readEntry(src.file, src.pak, src.e)
+      parsed = parseLocres(buf)
+    } catch (e) {
       if (e.code === 'compression') { errors.push(`${t.name}: ${e.message}`); continue }
+      // индекс открыт, а сами таблицы зашифрованы: без ключа — просим ключ, с ключом мусор — ключ не тот
+      if (e.code === 'encrypted') throw keyError('Таблицы локализации в паке зашифрованы (AES) — укажите ключ игры.', 'need-key')
+      if (src.e.encrypted) throw keyError('Ключ не подходит: зашифрованная таблица локализации не читается. Проверьте ключ.', 'bad-key')
       throw e
     }
-    const parsed = parseLocres(buf)
     files.push({ path: t.path, buf, parsed })
     for (const s of parsed.strings) segments.push({ text: s, kind: 'ui' })
   }
@@ -526,6 +680,7 @@ function isApplied(ctx) {
 const variantOf = (ctx) => `Unreal Engine${ctx.iostore ? ' 5' : ''}`
 
 module.exports = {
-  id: 'unreal', title: 'Unreal Engine', detect, extract, apply, revert, isApplied, variantOf, precheck,
-  _internal: { readPak, readEntry, parseLocres, writeLocres, writePak, scanPaks, pickTargets, nativeCulture, fnv64Path },
+  id: 'unreal', title: 'Unreal Engine', detect, extract, apply, revert, isApplied, variantOf, precheck, encryption,
+  parseAesKey, formatAesKey,
+  _internal: { readPak, readEntry, parseLocres, writeLocres, writePak, scanPaks, pickTargets, nativeCulture, fnv64Path, aesDecrypt, aesEncrypt, keyFits },
 }

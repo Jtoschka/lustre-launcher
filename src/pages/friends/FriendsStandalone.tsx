@@ -6,6 +6,7 @@ import { getPresence, initPresence, usePresenceVersion } from '../../api/presenc
 import { openChatWindow } from '../../utils/openChat';
 import { useSearchHotkey } from '../../utils/searchHotkey';
 import { StandaloneFriendRow, type FriendEntry } from './components/StandaloneFriendRow';
+import type { InviteGame } from '../../components/InviteToGameButton';
 
 type WindowBridge = {
   minimize?: () => void;
@@ -41,10 +42,12 @@ type Props = {
   embedded?: boolean;
   /** клик по другу; по умолчанию открывает окно чата */
   onOpenFriend?: (userId: number) => void;
+  /** «Пригласить в игру» зовёт в эту игру (оверлей — текущая); иначе игра выбирается из установленных */
+  inviteGame?: InviteGame | null;
 };
 
 /** Список друзей: отдельное окно «Друзья» лаунчера или панель игрового оверлея. */
-export default function FriendsStandalone({ embedded = false, onOpenFriend }: Props = {}) {
+export default function FriendsStandalone({ embedded = false, onOpenFriend, inviteGame }: Props = {}) {
   const [friends, setFriends] = useState<FriendEntry[] | null>(null);
   const [query, setQuery] = useState('');
   const openFriend = onOpenFriend ?? openChatWindow;
@@ -79,7 +82,7 @@ export default function FriendsStandalone({ embedded = false, onOpenFriend }: Pr
         {live && <span className="h-1.5 w-1.5 animate-pulse bg-[var(--green2)]" />}
         {title} — {list.length}
       </div>
-      {list.map((f) => <StandaloneFriendRow key={f.id} friend={f} onOpen={openFriend} />)}
+      {list.map((f) => <StandaloneFriendRow key={f.id} friend={f} onOpen={openFriend} inviteGame={inviteGame} />)}
     </div>
   );
 

@@ -1,3 +1,5 @@
+import type { GameItchSync } from '../market/types';
+
 export interface LibraryEntry {
   id: number;
   game_id: number;
@@ -44,6 +46,8 @@ export interface InstalledGame {
   crackOptions?: { id: string; label: string; path: string; kind: 'dir' | 'archive' }[];
   /** кряк, поставленный лаунчером из раздачи */
   crackApplied?: string;
+  /** в раздаче нашлись дополнения (DLC, патчи…) и инструкции — их можно открыть со страницы игры */
+  extras?: { items?: string[] };
 }
 
 export interface Tag { id: number; name: string }
@@ -74,4 +78,8 @@ export interface Game {
   magnet_uri: string;
   sources?: GameSource[];
   tags: Tag[];
+  /** актуальная версия со страницы itch.io */
+  itch_sync?: GameItchSync;
+  /** AES-ключ паков Unreal из каталога — для перевода игр с зашифрованными паками */
+  pak_aes_key?: string;
 }

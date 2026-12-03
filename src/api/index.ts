@@ -3,6 +3,8 @@ import { getCachedDeviceInfo } from "../utils/deviceInfo";
 import { API_URL } from "./config";
 import { invalidateWhere } from "../utils/resourceCache";
 import { allDeviceTokens } from "./deviceTokens";
+import { AUTH_TIMEOUT_MS } from "./errors";
+import { banFromPayload, reportBan } from "../utils/banState";
 
 const api = axios.create({
     baseURL: API_URL,
@@ -20,6 +22,9 @@ const REQUEST_TIMEOUT_MS = 20_000;
 api.interceptors.request.use((config) => {
     // только чтение: мутации (импорт игр, автоперевод, оплата) бывают долгими
     if (!config.timeout && (config.method || 'get').toLowerCase() === 'get') config.timeout = REQUEST_TIMEOUT_MS;
+    // вход, регистрация, коды: короткие запросы (регистрация с письмом — около 2 с); без тайм-аута
+    // при оборванном соединении кнопка крутилась бесконечно вместо «нет связи с сервером»
+    if (!config.timeout && /^\/?auth\//.test(config.url || '')) config.timeout = AUTH_TIMEOUT_MS;
 
     const token = localStorage.getItem('token');
     if (token) {
@@ -70,6 +75,12 @@ api.interceptors.response.use((response) => {
         failed._retriedNetwork = true;
         await new Promise((r) => setTimeout(r, 400));
         return api(failed);
+    }
+
+    // 403 с кодом бана (аккаунт или IP) — показываем экран бана с причиной и сроком
+    if (error?.response?.status === 403) {
+        const ban = banFromPayload(error.response.data);
+        if (ban) reportBan(ban);
     }
 
     // 401 — сессия могла истечь: один раз продлеваем её (на доверенном устройстве — даже

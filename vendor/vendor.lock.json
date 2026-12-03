@@ -1,0 +1,46 @@
+{
+  "7z/7z.dll": {
+    "size": 1907712,
+    "sha256": "899cd73d7fc60e1c1c35c7de0f5bed3dc69bfe2cecbd48014d868a347970a0b1"
+  },
+  "7z/7z.exe": {
+    "size": 577536,
+    "sha256": "95fff19b73eff77c87c0d7bd32822e43fb90dd2932459f962eb532d8dfb6ba53"
+  },
+  "7z/License.txt": {
+    "size": 6031,
+    "sha256": "519ac0a4bded9c18ea02e0afb71f663d8c47373bd9facd3ac96a79f51d77765d"
+  },
+  "bergamot/bergamot-translator-worker.js": {
+    "size": 80474,
+    "sha256": "748b2418418a2ffc6e70721aeb10098d8e6fb589ea156b91f4ae8bc3490d8f7a"
+  },
+  "bergamot/bergamot-translator-worker.wasm": {
+    "size": 5174294,
+    "sha256": "95a2b58dd6773bf1b3f345d71f9149928b9f75f4ec9c9064c0b3e42c298671b2"
+  },
+  "qbittorrent/COPYING": {
+    "size": 1056,
+    "sha256": "e675cd856f9817474455200ba7e6f5b7cc42d6598a5eecbbbdaa0e6fd304d6b7"
+  },
+  "qbittorrent/COPYING.GPLv2": {
+    "size": 17984,
+    "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+  },
+  "qbittorrent/COPYING.GPLv3": {
+    "size": 35149,
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  "qbittorrent/lustre-torrent.exe": {
+    "size": 42179072,
+    "sha256": "3d46bbfc2eb76573981b8d698f22e0483f8afb04287c5d445b0d45cf65854fd7"
+  },
+  "qbittorrent/qt.conf": {
+    "size": 84,
+    "sha256": "fdb8fa58a6ffc14771ca2b1ef6438061a6cba638594d76d9021b91e755d030d3"
+  },
+  "qbittorrent/translations/qtbase_ru.qm": {
+    "size": 203767,
+    "sha256": "3da6605668f9178d11a838c4515478084dcfb4f9cf22f99d7a92b492db9c224b"
+  }
+}

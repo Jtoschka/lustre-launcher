@@ -2,9 +2,11 @@ import { Phone } from 'lucide-react';
 import GameMiniCover from '../../../components/GameMiniCover';
 import { IconMessage, IconUserMinus, IconPlayerPlay, IconClock } from '@tabler/icons-react';
 import { usePresence, presenceLabel } from '../../../api/presence';
-import ProBadge, { PRO_NICK_CLASS } from '../../../components/ProBadge';
+import ProBadge from '../../../components/ProBadge';
+import { proNick } from '../../../utils/proNick';
 import { UserAvatarHover } from '../../../components/UserAvatarHover';
 import VerifiedBadge from '../../../components/VerifiedBadge';
+import InviteToGameButton from '../../../components/InviteToGameButton';
 
 // Живой статус друга: «В сети» / «Играет в …» / «Не в сети»
 export const PresenceLine = ({ id }: { id: number }) => {
@@ -68,7 +70,7 @@ export const FriendCard = ({ friend: f, onOpenProfile, onMessage, onCall, onRemo
         <button type="button" onClick={onOpenProfile} className="min-w-0 flex-1 text-left">
           <span className="flex items-center gap-1.5 min-w-0">
             {profile.is_pro && <ProBadge />}
-            <span className={`tl-head text-[11px] font-bold uppercase tracking-[.1em] truncate ${profile.is_pro ? PRO_NICK_CLASS : 'text-white'}`}>
+            <span className={`tl-head text-[11px] font-bold uppercase tracking-[.1em] truncate ${proNick(profile, 'text-white').className}`} style={proNick(profile).style}>
               {profile.display_name}
             </span>
             {profile.verified && <VerifiedBadge size={12} />}
@@ -115,6 +117,7 @@ export const FriendCard = ({ friend: f, onOpenProfile, onMessage, onCall, onRemo
         >
           <Phone size={14} />
         </button>
+        <InviteToGameButton friendId={f.friend_details.id} variant="card" />
         <button
           onClick={onRemove}
           title="Удалить из друзей"

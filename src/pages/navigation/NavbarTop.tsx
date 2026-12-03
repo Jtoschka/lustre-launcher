@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronDown, Download, Menu as MenuIcon, MessageCircle, PictureInPicture } from 'lucide-react';
 import { ChatBell } from '../../components/ChatBell';
 import CurrencyPill from '../../components/CurrencyPill';
+import NavProChip from '../../components/NavProChip';
 import Tooltip from '../../components/Tooltip';
 import OfflineBadge from '../../components/OfflineBadge';
 import { useAuth } from '../../context/AuthContext';
@@ -10,7 +11,7 @@ import { useConnectivity } from '../../context/ConnectivityContext';
 import { secureStorage } from '../../api/secureStorage';
 import { openChatWindow } from '../../utils/openChat';
 import { canModerate } from '../../utils/roles';
-import { DOWNLOAD_WINDOWS_URL } from '../../utils/downloads';
+import { downloadWindowsUrl } from '../../utils/downloads';
 import { admin } from '../../admin';
 import { LogoMenu } from './components/LogoMenu';
 import { ProfileMenu } from './components/ProfileMenu';
@@ -82,6 +83,11 @@ export const NavbarTop = () => {
 
   const toggleOverlay = async () => setOverlay(!!(await bridge?.toggleOverlay?.()));
 
+  // Подписка Lustre Pro: золотой бейдж в шапке (срок проверяем и здесь — профиль мог устареть)
+  const profile = (user as any)?.profile;
+  const proUntil = profile?.pro_until ? new Date(profile.pro_until) : null;
+  const isPro = !!profile?.is_pro && (!proUntil || proUntil.getTime() > Date.now());
+
   return (
     <div style={DRAG} className="fx-nav-line relative z-[100] flex h-11 w-full select-none items-center border-b border-[var(--line-2)] bg-[#08040d]">
       <div style={NO_DRAG} className="flex h-full min-w-0 items-center gap-5 px-4 max-md:gap-3 max-md:px-2">
@@ -121,7 +127,7 @@ export const NavbarTop = () => {
 
         {IS_WEB && (
           <a
-            href={DOWNLOAD_WINDOWS_URL}
+            href={downloadWindowsUrl()}
             title="Lustre для Windows, около 135 МБ"
             className="tl-head mr-3 inline-flex h-7 items-center gap-1.5 whitespace-nowrap border border-[var(--line-2)] px-3 font-bold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[rgb(var(--accent-rgb)/.2)] max-md:hidden"
           >
@@ -132,6 +138,21 @@ export const NavbarTop = () => {
         {user ? (
           <>
             <div className="mr-3 flex items-center gap-2 max-sm:mr-1.5 max-sm:gap-1">
+              {isPro && (
+                <Tooltip
+                  label="Lustre Pro"
+                  hint={proUntil ? `Подписка активна до ${proUntil.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}` : 'Подписка активна'}
+                  align="right"
+                >
+                  <NavProChip variant="active" label="Pro" ariaLabel="Lustre Pro" onClick={() => navigate('/subscriptions')} />
+                </Tooltip>
+              )}
+              {!isPro && (
+                // без подписки — неяркая кнопка на страницу Lustre Pro
+                <Tooltip label="Lustre Pro" hint="GIF-аватар, свои рамки, видеофон и бонусные монеты" align="right">
+                  <NavProChip variant="offer" label="Купить Pro" ariaLabel="Купить Lustre Pro" onClick={() => navigate('/subscriptions')} />
+                </Tooltip>
+              )}
               <CurrencyPill />
               <div className="flex items-center gap-1">
                 <Tooltip label="Сообщения" hint="Все чаты: личные и группы" align="right">
@@ -154,6 +175,10 @@ export const NavbarTop = () => {
           </>
         ) : (
           <div className="mr-3 flex items-center gap-2">
+            {/* гостю — заметная кнопка Lustre Pro: цены подписки видны и без входа */}
+            <Tooltip label="Lustre Pro" hint="GIF-аватар, свои рамки, видеофон и бонусные монеты" align="right">
+              <NavProChip variant="offer" label="Купить Pro" ariaLabel="Купить Lustre Pro" onClick={() => navigate('/subscriptions')} />
+            </Tooltip>
             <button type="button" onClick={() => navigate('/login')} className="tl-head h-7 cursor-pointer border border-[var(--line)] px-3 font-bold uppercase tracking-[0.12em] text-[var(--muted)] transition-colors hover:border-[var(--line-2)] hover:text-white">
               Войти
             </button>

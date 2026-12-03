@@ -16,6 +16,9 @@ import { Loading } from '../../components/Loading';
 import { findInstalled } from '../../utils/installedMatch';
 import AddLocalGameModal from './components/AddLocalGameModal';
 import { canAddLocalGames } from '../../utils/localGame';
+import MoveGamesModal from '../../components/MoveGamesModal';
+import { useDialog } from '../../components/Dialogs';
+import { removeGameFromLibrary } from '../../utils/libraryRemove';
 
 const GRID_BY_SIZE: Record<string, string> = {
   auto: 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4',
@@ -27,6 +30,7 @@ const GRID_BY_SIZE: Record<string, string> = {
 
 export default function LibraryPage() {
   const navigate = useNavigate();
+  const dlg = useDialog();
   const { user } = useAuth();
   const { getLibrary } = useSettings();
   const { offline, reconnectKey } = useConnectivity();
@@ -112,14 +116,13 @@ export default function LibraryPage() {
       .catch(() => setDisk(null));
   }, [entries]);
 
-  const removeFromLibrary = async (gameId: number) => {
-    try {
-      await api.post('/library/remove', { game_id: gameId });
-      setEntries(prev => prev.filter(e => e.game_id !== gameId));
-      notifyLibraryChanged();
-    } catch (err) {
-      console.error("Failed to remove:", err);
-    }
+  // установленная игра удаляется и с компьютера (utils/libraryRemove.ts)
+  const removeFromLibrary = async (entry: LibraryEntry) => {
+    const gameId = entry.game_id;
+    const local = findInstalled(entry.game?.ID ?? gameId, entry.game?.title, installed);
+    if (!(await removeGameFromLibrary(gameId, entry.game?.title || 'игру', local, dlg))) return;
+    setEntries(prev => prev.filter(e => e.game_id !== gameId));
+    if (local) setInstalled(prev => prev.filter(g => g.id !== local.id));
   };
 
   const toggleFavorite = async (gameId: number) => {
@@ -155,7 +158,7 @@ export default function LibraryPage() {
   );
 
   if (offline) {
-    return <LibraryOffline />;
+    return <><LibraryOffline /><MoveGamesModal /></>;
   }
 
   if (loading) {
@@ -164,10 +167,9 @@ export default function LibraryPage() {
 
   const favoritesCount = entries.filter(e => e.favorite).length;
   const installedCount = entries.filter(e => findInstalled(e.game?.ID ?? e.game_id, e.game?.title, installed)).length;
-  // Наиграно: время на аккаунте (сервер) или локальный учёт, что больше
-  const serverPlaytimeMs = entries.reduce((sum, e) => sum + (e.playtime_ms || 0), 0);
-  const localPlaytimeMs = installed.reduce((sum, g) => sum + (g.playtimeMs || 0), 0);
-  const playtimeMs = Math.max(serverPlaytimeMs, localPlaytimeMs);
+  // Наиграно: время на аккаунте (сервер) — та же цифра, что в профиле и в мобильном клиенте.
+  // Локальный учёт этого ПК сюда не примешиваем: раньше бралось большее из двух, и цифры расходились.
+  const playtimeMs = entries.reduce((sum, e) => sum + (e.playtime_ms || 0), 0);
   // Реальная память диска
   const GB = 1024 * 1024 * 1024;
   const usedGb = disk ? Math.max(0, Math.round((disk.total - disk.free) / GB)) : null;
@@ -180,6 +182,8 @@ export default function LibraryPage() {
 
   return (
     <div className="p-8 animate-in fade-in duration-500">
+      {/* игры в старой папке (AppData, прежний диск) — при каждом входе в библиотеку предлагаем перенести */}
+      <MoveGamesModal />
       <section className="tl-sec" style={{ marginTop: 0 }}>
         <LibraryToolbar
           count={entries.length}
@@ -225,7 +229,7 @@ export default function LibraryPage() {
                       entry={entry}
                       onOpen={() => navigate(`/library/games/${entry.game_id}`)}
                       onToggleFavorite={() => toggleFavorite(entry.game_id)}
-                      onRemove={() => removeFromLibrary(entry.game_id)}
+                      onRemove={() => removeFromLibrary(entry)}
                     />
                   ))}
                 </div>

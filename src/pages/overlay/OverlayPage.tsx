@@ -4,6 +4,8 @@ import api from '../../api';
 import FriendsStandalone from '../friends/FriendsStandalone';
 import ChatWindow from '../chat/ChatWindow';
 import { useOverlayState, formatDuration, type OverlayGame } from './overlayState';
+import { ProRightColumn } from './ProOverlayPanels';
+import { useAuth } from '../../context/AuthContext';
 
 type Shot = { name?: string; file: string; at?: number; thumb: string };
 
@@ -18,6 +20,15 @@ export default function OverlayPage() {
   const state = useOverlayState();
   const game = state?.game ?? null;
   const [chatTarget, setChatTarget] = useState<{ id: number; n: number } | null>(null);
+  // Pro-оверлей: вкладки системы, гайдов, достижений, таймера и скриншотов (без Pro — прежний вид)
+  const { user } = useAuth();
+  const isPro = !!user?.profile?.is_pro;
+  const centerRef = useRef<HTMLDivElement>(null);
+  const [chatFiles, setChatFiles] = useState<{ files: File[]; n: number } | null>(null);
+  // подписка закончилась — счётчик в углу (функция Pro) выключаем
+  useEffect(() => {
+    if (user && !isPro && state?.prefs?.hud) void electron()?.overlaySetPrefs?.({ hud: false });
+  }, [user, isPro, state?.prefs?.hud]);
 
   useTransparentBackground();
 
@@ -41,17 +52,34 @@ export default function OverlayPage() {
         style={{ gridTemplateColumns: 'minmax(260px, 320px) minmax(420px, 1fr) minmax(280px, 360px)' }}
       >
         <Panel title="Друзья" className="min-h-0">
-          <FriendsStandalone embedded onOpenFriend={(id) => setChatTarget((t) => ({ id, n: (t?.n ?? 0) + 1 }))} />
+          <FriendsStandalone
+            embedded
+            onOpenFriend={(id) => setChatTarget((t) => ({ id, n: (t?.n ?? 0) + 1 }))}
+            inviteGame={game && game.catalogId > 0 ? { id: game.catalogId, name: game.name } : null}
+          />
         </Panel>
 
-        <Panel title="Чат" className="min-h-0">
-          <ChatWindow embedded targetUserId={chatTarget?.id} targetNonce={chatTarget?.n} />
-        </Panel>
-
-        <div className="min-h-0 flex flex-col gap-4 overflow-y-auto custom-scrollbar">
-          <GamePanel game={game} screenshotHotkey={state?.screenshotLabel || ''} />
-          <NotesPanel game={game} />
+        <div ref={centerRef} className="min-h-0 flex flex-col">
+          <Panel title="Чат" className="min-h-0 flex-1">
+            <ChatWindow embedded targetUserId={chatTarget?.id} targetNonce={chatTarget?.n} attachFiles={chatFiles} />
+          </Panel>
         </div>
+
+        {isPro ? (
+          <ProRightColumn
+            game={game}
+            centerRef={centerRef}
+            hud={!!state?.prefs?.hud}
+            onToggleHud={(on) => { void electron()?.overlaySetPrefs?.({ hud: on }); }}
+            onSendToChat={(file) => setChatFiles((p) => ({ files: [file], n: (p?.n ?? 0) + 1 }))}
+            gamePanel={<><GamePanel game={game} screenshotHotkey={state?.screenshotLabel || ''} /><NotesPanel game={game} /></>}
+          />
+        ) : (
+          <div className="min-h-0 flex flex-col gap-4 overflow-y-auto custom-scrollbar">
+            <GamePanel game={game} screenshotHotkey={state?.screenshotLabel || ''} />
+            <NotesPanel game={game} />
+          </div>
+        )}
       </main>
 
       <footer className="shrink-0 flex items-center justify-center gap-6 py-2.5 border-t border-white/10 bg-black/40 text-[14px] text-pearl/75">

@@ -14,6 +14,9 @@ import CreateCommunityPage from "./pages/community/CreateCommunityPage";
 import CommunityInvitePage from "./pages/community/CommunityInvitePage";
 import CommunityDetailPage from "./pages/community/CommunityDetailPage";
 import CommunityPostPage from "./pages/community/CommunityPostPage";
+import WorkshopItemPage from "./pages/community/WorkshopItemPage";
+import GuidePage from "./pages/community/GuidePage";
+import GuideEditorPage from "./pages/community/GuideEditorPage";
 import DiscussionsPage from "./pages/community/DiscussionsPage";
 import TopUsersPage from "./pages/community/TopUsersPage";
 import MainLayout from './MainLayout';
@@ -40,6 +43,7 @@ import SettingsPage from "./pages/settings/SettingsPage";
 import FriendsStandalone from './pages/friends/FriendsStandalone';
 import OverlayPage from './pages/overlay/OverlayPage';
 import OverlayToastsPage from './pages/overlay/OverlayToastsPage';
+import OverlayHudPage from './pages/overlay/OverlayHudPage';
 import ModerationPage from './pages/moderation/ModerationPage';
 import { applyRouteSeo } from './seo/seo';
 import AccountPickerPage from './pages/authorization/AccountPickerPage';
@@ -47,6 +51,7 @@ import CosmeticsShopPage from './pages/shop/CosmeticsShopPage';
 import CoinHistoryPage from './pages/shop/CoinHistoryPage';
 import AppearancePage from './pages/shop/AppearancePage';
 import SubscriptionsPage from './pages/shop/SubscriptionsPage';
+import RedeemPage from './pages/shop/RedeemPage';
 import NewsPage from './pages/market/NewsPage';
 import InventoryPage from './pages/inventory/InventoryPage';
 import SupportPage from './pages/support/SupportPage';
@@ -54,11 +59,13 @@ import SupportManagePage from './pages/support/SupportManagePage';
 import ChatWindow from './pages/chat/ChatWindow';
 import UpdateWindow from './pages/update/UpdateWindow';
 import PaymentResultPage from './pages/payment/PaymentResultPage';
+import WishlistPage from './pages/market/WishlistPage';
 import { OfflineGate } from './components/OfflineGate';
 import { DialogProvider } from './components/Dialogs'; 
 import { AdultGateProvider } from './components/AdultGate/AdultGate';
 import PageTransition from './components/PageTransition';
 import { useAuth } from './context/AuthContext';
+import { BanScreen } from './components/BanScreen';
 
 export const isElectron = typeof window !== 'undefined' && !!(window as any).electron;
 export const isWeb = !isElectron;
@@ -107,6 +114,7 @@ export default function App() {
       <PageTransition />
       <TrayNavigation />
       <RouteSeo />
+      <BanScreen />
       <Routes>
         {/* окно «Друзья» лаунчера — без общей шапки и боковых панелей */}
         <Route path="/friends-window" element={<FriendsStandalone />} />
@@ -114,6 +122,7 @@ export default function App() {
         {/* --- Игровой оверлей (отдельное поверх-окно) --- */}
         <Route path="/overlay" element={<OverlayPage />} />
         <Route path="/overlay-toasts" element={<OverlayToastsPage />} />
+        <Route path="/overlay-hud" element={<OverlayHudPage />} />
 
         {/* --- Окно «Кто играет?» (выбор аккаунта) --- */}
         <Route path="/account-picker" element={<AccountPickerPage />} />
@@ -148,16 +157,21 @@ export default function App() {
         <Route element={<PublicContentShell />}>
           {isWeb && <Route path="/about" element={<AboutPage />} />}
           <Route path="/store" element={<OfflineGate><StorePage /></OfflineGate>} />
+          <Route path="/wishlist" element={<OfflineGate><WishlistPage /></OfflineGate>} />
           <Route path="/store/recommendations" element={<OfflineGate><RecommendationsPage /></OfflineGate>} />
           <Route path="/store/trends" element={<OfflineGate><TrendsPage /></OfflineGate>} />
           {/* цены Pro и пакетов валюты видны без входа (требование к продажам на расстоянии) */}
           <Route path="/subscriptions" element={<OfflineGate><SubscriptionsPage /></OfflineGate>} />
+          {/* активация ключа или покупки: сюда GGSEL возвращает покупателя (?uniquecode=…) */}
+          <Route path="/redeem" element={<OfflineGate><RedeemPage /></OfflineGate>} />
           <Route path="/games/:id" element={<OfflineGate><GameDetailsPage /></OfflineGate>} />
           <Route path="/community" element={<OfflineGate><CommunityPage /></OfflineGate>} />
           <Route path="/community/discussions" element={<OfflineGate><DiscussionsPage /></OfflineGate>} />
           <Route path="/community/top" element={<OfflineGate><TopUsersPage /></OfflineGate>} />
           <Route path="/community/:id" element={<OfflineGate><CommunityDetailPage /></OfflineGate>} />
           <Route path="/community/:id/post/:postId" element={<OfflineGate><CommunityPostPage /></OfflineGate>} />
+          <Route path="/community/workshop/:itemId" element={<OfflineGate><WorkshopItemPage /></OfflineGate>} />
+          <Route path="/community/guide/:guideId" element={<OfflineGate><GuidePage /></OfflineGate>} />
         </Route>
 
         <Route element={<ProtectedRoute />}>
@@ -174,11 +188,12 @@ export default function App() {
             <Route path="/support/manage" element={<OfflineGate><SupportManagePage /></OfflineGate>} />
             <Route path="/moderation" element={<OfflineGate><ModerationPage /></OfflineGate>} />
             <Route path="/community/create" element={<OfflineGate><CreateCommunityPage /></OfflineGate>} />
+            <Route path="/community/:id/guides/new" element={<OfflineGate><GuideEditorPage /></OfflineGate>} />
             <Route path="/community/invite/:code" element={<OfflineGate><CommunityInvitePage /></OfflineGate>} />
             <Route path="/downloads" element={<OfflineGate><DownloadsPage /></OfflineGate>} />
-
-            {/* Результат оплаты (возврат из платёжной формы через lustre://payment/result) */}
+            {/* Результат оплаты RollyPay (возврат из платёжной формы через lustre://payment/result) */}
             <Route path="/payment/result" element={<OfflineGate><PaymentResultPage /></OfflineGate>} />
+
 
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/profile/:username" element={<ProfilePage />} />

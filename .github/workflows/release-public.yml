@@ -1,0 +1,149 @@
+# Публичная сборка лаунчера из открытого кода (репозиторий dewesdeveloper/lustre-launcher) с подписью
+# SignPath Foundation. Запускается тегом vX.Y.Z (его ставит scripts/public-sync.cjs) или вручную.
+#
+# Подпись в два шага, чтобы подписаны были и сам Lustre.exe, и установщик:
+#   1. electron-builder собирает папку приложения → SignPath подписывает Lustre.exe (конфигурация «app»)
+#   2. из подписанной папки собирается установщик NSIS → SignPath подписывает его (конфигурация «installer»)
+#   3. latest.yml и .blockmap пересчитываются для подписанного установщика (scripts/refresh-update-info.cjs)
+# Бинарники сторонних проектов из vendor/ (7-Zip, qBittorrent, bergamot) не подписываются: они
+# скачиваются с официальных сайтов без изменений и сверяются по SHA-256 (scripts/fetch-vendor.cjs).
+#
+# Пока в настройках репозитория нет переменных SignPath, шаги подписи пропускаются — получается
+# неподписанная сборка (так же проверяется, что открытый код собирается).
+#   Variables: SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG
+#   Secret:    SIGNPATH_API_TOKEN
+# Готовые файлы — артефакт «lustre-public-<версия>»: их публикует scripts/release.cjs (RELEASE_PUBLIC_CI=1).
+
+name: Release (public, signed)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-public-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # в закрытом репозитории разработки этот файл лежит тоже — там сборка не нужна
+    if: github.repository == 'dewesdeveloper/lustre-launcher'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+      OUT: release/public
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Версия
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "тег $env:GITHUB_REF_NAME не совпадает с версией $v в package.json" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - run: npm ci
+
+      - name: Сторонние бинарники (vendor/) с официальных сайтов, сверка SHA-256
+        run: node scripts/fetch-vendor.cjs
+
+      - name: Сборка интерфейса
+        run: |
+          node scripts/check-api-url.cjs
+          npm run build
+
+      - name: Папка приложения
+        run: npx electron-builder --win dir --publish never -c.directories.output=${{ env.OUT }}
+
+      # ---------- шаг 1: подпись Lustre.exe ----------
+      - name: Папка приложения → SignPath
+        if: env.SIGN == 'true'
+        id: app
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-app
+          path: ${{ env.OUT }}/win-unpacked/
+          retention-days: 3
+
+      - name: Подпись приложения (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: ${{ env.OUT }}/win-unpacked-signed
+
+      - name: Подписанная папка вместо неподписанной
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "$env:OUT/win-unpacked"
+          Rename-Item "$env:OUT/win-unpacked-signed" win-unpacked
+          $sig = Get-AuthenticodeSignature "$env:OUT/win-unpacked/Lustre.exe"
+          if ($sig.Status -ne 'Valid') { throw "Lustre.exe не подписан: $($sig.Status)" }
+
+      # ---------- шаг 2: установщик и его подпись ----------
+      - name: Установщик
+        run: npx electron-builder --win nsis --prepackaged ${{ env.OUT }}/win-unpacked --publish never -c.directories.output=${{ env.OUT }}
+
+      - name: Установщик → SignPath
+        if: env.SIGN == 'true'
+        id: installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: ${{ env.OUT }}/Lustre-Setup-${{ steps.ver.outputs.version }}.exe
+          retention-days: 3
+
+      - name: Подпись установщика (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: ${{ env.OUT }}/signed
+
+      - name: Подписанный установщик, latest.yml и blockmap заново
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $exe = "Lustre-Setup-${{ steps.ver.outputs.version }}.exe"
+          Move-Item -Force "$env:OUT/signed/$exe" "$env:OUT/$exe"
+          $sig = Get-AuthenticodeSignature "$env:OUT/$exe"
+          if ($sig.Status -ne 'Valid') { throw "установщик не подписан: $($sig.Status)" }
+          node scripts/refresh-update-info.cjs $env:OUT latest.yml
+
+      - name: Готовые файлы
+        uses: actions/upload-artifact@v4
+        with:
+          name: lustre-public-${{ steps.ver.outputs.version }}
+          path: |
+            ${{ env.OUT }}/Lustre-Setup-${{ steps.ver.outputs.version }}.exe
+            ${{ env.OUT }}/Lustre-Setup-${{ steps.ver.outputs.version }}.exe.blockmap
+            ${{ env.OUT }}/latest.yml
+          if-no-files-found: error
+          retention-days: 30

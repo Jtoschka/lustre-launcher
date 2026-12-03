@@ -3,6 +3,7 @@ import { SiteFooter } from './OfficialLinks';
 import MainLayout from '../MainLayout';
 import { Navbar } from '../pages/navigation/Navbar';
 import { useAuth } from '../context/AuthContext';
+import { usePageRefreshKey } from '../utils/pageRefresh';
 
 /**
  * Оболочка публичного контента: /about, каталог игр, страница игры,
@@ -15,6 +16,7 @@ import { useAuth } from '../context/AuthContext';
  */
 export function PublicContentShell() {
   const { user, isLoading } = useAuth();
+  const pageKey = usePageRefreshKey();
   const { pathname } = useLocation();
 
   if (isLoading) {
@@ -30,7 +32,7 @@ export function PublicContentShell() {
   return (
     <div className="min-h-screen w-full bg-main-bg flex flex-col">
       <Navbar />
-      <main data-page-content className="flex-1"><Outlet /></main>
+      <main key={pageKey} data-page-content className="flex-1"><Outlet /></main>
       {/* у /about свой футер с теми же ссылками */}
       {pathname !== '/about' && <SiteFooter />}
     </div>

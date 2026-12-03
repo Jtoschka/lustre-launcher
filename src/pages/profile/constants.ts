@@ -133,6 +133,10 @@ export type EditProfileForm = {
   frame_id: string;
   theme_id: string;
   showcases: Showcase[];
+  /** стиль ника подписчика Pro (utils/proNick.ts) */
+  nick_style: string;
+  /** раскладка страницы профиля (profileLayout.ts); '' — стандартный вид */
+  profile_layout: string;
 };
 
 // Аватар и баннер профиля (useProfileImages, ProfileImageField)

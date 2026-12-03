@@ -6,7 +6,9 @@ export interface ChatMessage {
   conversation_id: number;
   sender_id: number;
   content: string;
-  kind?: 'text' | 'call' | 'image' | 'video' | 'file' | string;
+  kind?: 'text' | 'call' | 'image' | 'video' | 'file' | 'game_invite' | string;
+  /** Приглашение в игру (kind = game_invite): игра каталога */
+  game_id?: number | null;
   call_status?: 'canceled' | 'missed' | 'declined' | 'ended' | '' | string;
   call_duration?: number;
   // Вложение
@@ -136,15 +138,16 @@ export async function markAllRead(): Promise<number> {
   return res.data?.unread ?? 0;
 }
 
-/** Загрузка вложения в чат (диалог или группа) в приватный бакет. */
+/** Загрузка вложения в чат (диалог, группа или канал сообщества) в приватный бакет. */
 export async function uploadChatAttachment(
   file: File,
-  target: { conversationId?: number; groupId?: number },
+  target: { conversationId?: number; groupId?: number; channelId?: number },
   onProgress?: (percent: number) => void,
 ): Promise<ChatAttachment> {
   const fd = new FormData();
   fd.append('file', file);
-  const qs = target.groupId ? `group_id=${target.groupId}` : `conversation_id=${target.conversationId}`;
+  const qs = target.channelId ? `channel_id=${target.channelId}`
+    : target.groupId ? `group_id=${target.groupId}` : `conversation_id=${target.conversationId}`;
   const res = await api.post(`/upload/chat?${qs}`, fd, {
     headers: { 'Content-Type': 'multipart/form-data' },
     onUploadProgress: (e) => {

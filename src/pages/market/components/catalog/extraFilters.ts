@@ -7,8 +7,6 @@ export type RuLang = '' | 'any' | 'interface' | 'audio' | 'subtitles';
 export type GameKind = '' | 'regular' | 'adult';
 
 export type ExtraFilters = {
-  /** обычные игры или NSFW (is_adult) */
-  kind: GameKind;
   year: YearRange;
   ru: RuLang;
   developer: string;
@@ -18,7 +16,7 @@ export type ExtraFilters = {
   hideOwned: boolean;
 };
 
-export const EMPTY_EXTRA: ExtraFilters = { kind: '', year: '', ru: '', developer: '', sources: [], tagMode: 'all', hideOwned: false };
+export const EMPTY_EXTRA: ExtraFilters = { year: '', ru: '', developer: '', sources: [], tagMode: 'all', hideOwned: false };
 
 export const YEAR_OPTIONS: { id: Exclude<YearRange, ''>; label: string }[] = [
   { id: 'recent', label: 'Последний год' },
@@ -27,11 +25,6 @@ export const YEAR_OPTIONS: { id: Exclude<YearRange, ''>; label: string }[] = [
   { id: '2000', label: '2000-е' },
   { id: 'old', label: 'До 2000' },
   { id: 'none', label: 'Без даты' },
-];
-
-export const KIND_OPTIONS: { id: Exclude<GameKind, ''>; label: string }[] = [
-  { id: 'regular', label: 'Обычные игры' },
-  { id: 'adult', label: 'NSFW игры' },
 ];
 
 export const RU_OPTIONS: { id: Exclude<RuLang, ''>; label: string }[] = [
@@ -77,7 +70,6 @@ function matchRu(game: any, ru: RuLang): boolean {
 
 /** Подходит ли игра под дополнительные фильтры (кроме режима тегов — он в общем фильтре тегов) */
 export function matchExtra(game: any, f: ExtraFilters, owned: Set<number>): boolean {
-  if (f.kind && !!game.is_adult !== (f.kind === 'adult')) return false;
   if (!matchYear(game, f.year)) return false;
   if (!matchRu(game, f.ru)) return false;
   if (f.developer && game.developer !== f.developer && game.publisher !== f.developer) return false;
@@ -87,13 +79,12 @@ export function matchExtra(game: any, f: ExtraFilters, owned: Set<number>): bool
 }
 
 export function extraActive(f: ExtraFilters): boolean {
-  return !!(f.kind || f.year || f.ru || f.developer || f.sources.length || f.hideOwned);
+  return !!(f.year || f.ru || f.developer || f.sources.length || f.hideOwned);
 }
 
 /** Подписи активных доп. фильтров для строки «чипов» над каталогом */
 export function extraChips(f: ExtraFilters, set: (patch: Partial<ExtraFilters>) => void): { label: string; onRemove: () => void }[] {
   const out: { label: string; onRemove: () => void }[] = [];
-  if (f.kind) out.push({ label: KIND_OPTIONS.find((o) => o.id === f.kind)?.label || f.kind, onRemove: () => set({ kind: '' }) });
   if (f.year) out.push({ label: YEAR_OPTIONS.find((o) => o.id === f.year)?.label || f.year, onRemove: () => set({ year: '' }) });
   if (f.ru) out.push({ label: `Русский: ${RU_OPTIONS.find((o) => o.id === f.ru)?.label.toLowerCase()}`, onRemove: () => set({ ru: '' }) });
   if (f.developer) out.push({ label: f.developer, onRemove: () => set({ developer: '' }) });
@@ -101,3 +92,17 @@ export function extraChips(f: ExtraFilters, set: (patch: Partial<ExtraFilters>) 
   if (f.hideOwned) out.push({ label: 'Без моей библиотеки', onRemove: () => set({ hideOwned: false }) });
   return out;
 }
+
+/* Раздел каталога (все / обычные / NSFW) запоминается между заходами */
+export const CATALOG_KIND_KEY = 'lustre.catalog.kind';
+
+export const readSavedKind = (): GameKind => {
+  try {
+    const v = localStorage.getItem(CATALOG_KIND_KEY);
+    return v === 'regular' || v === 'adult' ? v : '';
+  } catch { return ''; }
+};
+
+export const saveKind = (kind: GameKind) => {
+  try { localStorage.setItem(CATALOG_KIND_KEY, kind); } catch { /* приватный режим — не критично */ }
+};

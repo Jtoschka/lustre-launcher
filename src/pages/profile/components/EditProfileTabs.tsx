@@ -1,9 +1,21 @@
 import {
-  IconUserCircle, IconSettings, IconShield, IconSparkles
+  IconUserCircle, IconSettings, IconShield, IconPalette, IconLayoutGrid,
 } from '@tabler/icons-react';
 import { useAuth } from '../../../context/AuthContext';
 
-export type Tab = 'profile' | 'account' | 'privacy' | 'theme';
+// Вкладки настроек профиля — по задачам игрока: кто я (основное), как выгляжу (оформление),
+// что показывает моя страница (витрины и раскладка), кто что видит (приватность), вход и удаление (аккаунт).
+export type Tab = 'profile' | 'look' | 'page' | 'privacy' | 'account';
+
+export const TAB_INFO: Record<Tab, { label: string; hint: string; icon: typeof IconUserCircle }> = {
+  profile: { label: 'Основное', hint: 'Имя, о себе, титулы', icon: IconUserCircle },
+  look: { label: 'Оформление', hint: 'Аватар, рамка, баннер, ник, тема', icon: IconPalette },
+  page: { label: 'Страница профиля', hint: 'Витрины и расположение блоков', icon: IconLayoutGrid },
+  privacy: { label: 'Приватность', hint: 'Кто видит профиль и пишет вам', icon: IconShield },
+  account: { label: 'Аккаунт', hint: 'Вход, почта, удаление', icon: IconSettings },
+};
+
+const ORDER: Tab[] = ['profile', 'look', 'page', 'privacy', 'account'];
 
 type EditProfileTabsProps = {
   activeTab: Tab;
@@ -15,51 +27,42 @@ export default function EditProfileTabs({ activeTab, setActiveTab }: EditProfile
 
   return (
     <aside className="tl-panel self-start lg:sticky lg:top-24">
-      <div className="flex items-center gap-2.5 p-3.5 border-b border-[var(--line)]">
+      <div className="flex items-center gap-2.5 border-b border-[var(--line)] p-3.5">
         <img
           src={user?.profile?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user?.username}`}
           alt=""
-          className="w-10 h-10 object-cover border border-[var(--line-2)] shrink-0"
+          className="h-10 w-10 shrink-0 border border-[var(--line-2)] object-cover"
         />
         <div className="min-w-0 flex-1">
-          <div className="tl-head text-[10px] font-bold text-white uppercase tracking-[0.06em] truncate">
+          <div className="tl-head truncate text-[10px] font-bold uppercase tracking-[0.06em] text-white">
             {user?.profile?.display_name || user?.username}
           </div>
-          <div className="tl-term text-[14px] tl-muted truncate">@{user?.username}</div>
+          <div className="tl-term truncate text-[14px] tl-muted">@{user?.username}</div>
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveTab('theme')}
-          className="w-[26px] h-[26px] grid place-items-center bg-violet text-white hover:bg-accent transition-colors shrink-0"
-          aria-label="К внешнему виду"
-        >
-          <IconSparkles size={13} />
-        </button>
       </div>
-      <nav className="flex flex-col py-2">
-        <TabButton id="profile" label="Профиль" icon={IconUserCircle} active={activeTab} setter={setActiveTab} />
-        <TabButton id="account" label="Аккаунт" icon={IconSettings} active={activeTab} setter={setActiveTab} />
-        <TabButton id="privacy" label="Приватность" icon={IconShield} active={activeTab} setter={setActiveTab} />
-        <TabButton id="theme" label="Внешний вид" icon={IconSparkles} active={activeTab} setter={setActiveTab} />
+      <nav className="flex flex-col py-2" aria-label="Разделы настроек профиля">
+        {ORDER.map((id) => {
+          const { label, hint, icon: Icon } = TAB_INFO[id];
+          const active = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              aria-current={active ? 'page' : undefined}
+              className={`flex w-full items-start gap-2.5 border-l-[3px] px-3.5 py-2.5 text-left transition-colors ${
+                active ? 'border-accent bg-[rgb(var(--accent-rgb)/.14)]' : 'border-transparent hover:bg-[rgb(var(--accent-rgb)/.07)]'
+              }`}
+            >
+              <Icon size={16} className={`mt-0.5 shrink-0 ${active ? 'text-accent' : 'text-[var(--muted)]'}`} />
+              <span className="min-w-0">
+                <span className={`tl-head block text-[10px] font-bold uppercase tracking-[0.1em] ${active ? 'text-accent' : 'text-pearl/85'}`}>{label}</span>
+                <span className="tl-term block text-[13px] leading-tight text-[var(--muted-2)]">{hint}</span>
+              </span>
+            </button>
+          );
+        })}
       </nav>
     </aside>
-  );
-}
-
-function TabButton({ id, label, icon: Icon, active, setter }: any) {
-  const isActive = active === id;
-  return (
-    <button
-      type="button"
-      onClick={() => setter(id)}
-      className={`flex items-center gap-2.5 w-full px-3.5 py-2.5 border-l-[3px] tl-head text-[10px] font-bold uppercase tracking-[0.1em] transition-colors text-left ${
-        isActive
-          ? 'text-accent bg-[rgb(var(--accent-rgb)/.14)] border-accent'
-          : 'text-[var(--muted)] border-transparent hover:text-white hover:bg-[rgb(var(--accent-rgb)/.07)]'
-      }`}
-    >
-      <Icon size={15} className="shrink-0" /> {label}
-      <span className={`ml-auto text-[13px] transition-opacity ${isActive ? 'opacity-100' : 'opacity-0'}`}>›</span>
-    </button>
   );
 }

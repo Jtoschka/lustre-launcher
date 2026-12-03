@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, EyeOff, Loader2, Lock, RefreshCw, Trophy } from 'lucide-react';
 import {
   getGameAchievements, notifyAchievements, syncLocalAchievements,
-  type Achievement, type GameAchievements,
+  type Achievement, type GameAchievements, type LocalBuild,
 } from '../../api/achievements';
 
 type Filter = 'all' | 'unlocked' | 'locked';
@@ -72,13 +72,15 @@ export default function AchievementsSection({ gameId, gameTitle, installedId, cl
   const [filter, setFilter] = useState<Filter>('all');
   const [expanded, setExpanded] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [build, setBuild] = useState<LocalBuild>(null);
   const canReadLocal = !!(window as any).electron?.achievements && installedId != null;
 
   const syncLocal = async (d: GameAchievements, notify: boolean) => {
     if (!canReadLocal || !d.app_id || d.total === 0) return;
     setSyncing(true);
     try {
-      const res = await syncLocalAchievements(gameId, d.app_id, installedId);
+      const { sync: res, build: b } = await syncLocalAchievements(gameId, d.app_id, installedId, d.achievements);
+      setBuild(b);
       if (res?.new?.length) {
         if (notify) notifyAchievements(res.new, gameTitle);
         setData(await getGameAchievements(gameId));
@@ -171,7 +173,14 @@ export default function AchievementsSection({ gameId, gameTitle, installedId, cl
         </button>
       )}
 
-      {canReadLocal && (
+      {canReadLocal && build && (
+        <p className="tl-term mt-3 border border-[var(--line)] bg-black/30 px-3 py-2 text-[13px] text-[var(--muted)]">
+          {build === 'gog'
+            ? 'Установлена GOG-версия игры: она отправляет достижения только в клиент GOG Galaxy и сама их не сохраняет, поэтому лаунчер не может их засчитать. Достижения засчитываются в репаках со Steam-версией игры.'
+            : 'В этой сборке игры нет Steam API, поэтому достижения Steam в ней не записываются и лаунчер не может их засчитать.'}
+        </p>
+      )}
+      {canReadLocal && !build && (
         <p className="tl-term mt-3 text-[13px] text-[var(--muted-2)]">
           Открытые достижения лаунчер берёт из файлов эмулятора Steam в репаке. Если репак не записывает
           достижения, они здесь не появятся.

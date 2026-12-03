@@ -1,3 +1,5 @@
+// Оплата Lustre Pro и пакетов валюты через RollyPay (СБП, криптовалюта): сервер создаёт платёж,
+// лаунчер открывает платёжную страницу в браузере и поллит статус заказа.
 import api from './index';
 
 export type PaymentStatus = 'pending' | 'succeeded' | 'canceled' | 'refunded' | 'failed';
@@ -36,6 +38,13 @@ export async function createCoinPayment(packageId: string): Promise<PaymentOrder
 export async function getPayment(orderId: number | string): Promise<PaymentOrderView> {
   const res = await api.get(`/payments/order/${orderId}`);
   return res.data;
+}
+
+/** Название тарифа для окна оплаты */
+export function orderTitle(order: PaymentOrderView): string {
+  if (order.product_type !== 'pro') return `Пакет: ${new Intl.NumberFormat('ru-RU').format(order.coins)} плодов изгнания`;
+  const plan = ({ month: 'месяц', quarter: '3 месяца', year: 'год' } as Record<string, string>)[order.plan] || order.plan;
+  return `Lustre Pro · ${plan}`;
 }
 
 /** Сумма заказа в рублях для отображения. */

@@ -9,12 +9,16 @@ import '@fontsource/montserrat/800-italic.css'
 import '@fontsource/montserrat/900-italic.css'
 import '@fontsource-variable/jetbrains-mono'
 import './index.css'
+import './uiFont.css'
 import App from './App.tsx'
 import { AuthProvider } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
 import { ConnectivityProvider } from './context/ConnectivityContext';
 import { initLauncherThemeSync } from './components/profileThemes';
 import { initDeviceInfo } from './utils/deviceInfo';
+import { initUiFont } from './utils/uiFont';
+import { initWindowIdle } from './utils/windowIdle';
+import { admin } from './admin';
 
 // Переход на BrowserRouter: старые ссылки вида site.com/#/store (HashRouter)
 // должны продолжать открываться — превращаем хэш-роут в чистый путь до
@@ -29,7 +33,12 @@ import { initDeviceInfo } from './utils/deviceInfo';
   }
 })();
 
+// Закрытая часть официальной сборки (если есть) — до роутера: ей нужен исходный адрес страницы
+admin?.onAppStart?.();
+
 initLauncherThemeSync();
+initUiFont();
+initWindowIdle();
 
 initDeviceInfo().finally(() => {
   createRoot(document.getElementById('root')!).render(

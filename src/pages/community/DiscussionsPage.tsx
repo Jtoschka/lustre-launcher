@@ -103,7 +103,11 @@ export default function DiscussionsPage() {
   const [format, setFormat] = useState('');
   const [kind, setKind] = useState<GameKind>('');
   const [mine, setMine] = useState(false);
-  const [game, setGame] = useState<{ id: number; title: string } | null>(null);
+  // ?game_id=…&game=… — переход из блока «Сообщество» на странице игры
+  const [game, setGame] = useState<{ id: number; title: string } | null>(() => {
+    const id = Number(params.get('game_id'));
+    return id > 0 ? { id, title: params.get('game') || 'Игра' } : null;
+  });
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
   const [feed, setFeed] = useState<{ items: DiscussionItem[]; total: number } | null>(null);

@@ -26,10 +26,59 @@ function detect(installPath) {
   return null
 }
 
-// Состояние для карточки игры: какой движок, стоит ли перевод
-function status(installPath) {
+// --- AES-ключи паков Unreal: введённые вручную, по id игры в библиотеке ---
+// Ключ из каталога (поле игры pak_aes_key) передаёт окно; ручной важнее — им исправляют неверный.
+
+function keysPath(dataDir) { return path.join(dataDir, 'ue-aes-keys.json') }
+
+function loadKeys(dataDir) {
+  try {
+    const j = JSON.parse(fs.readFileSync(keysPath(dataDir), 'utf8'))
+    return j && typeof j === 'object' ? j : {}
+  } catch { return {} }
+}
+
+/** Какой ключ брать: { key: Buffer|null, source: 'manual'|'server'|null } */
+function resolveKey(dataDir, id, serverKey) {
+  const manual = unreal.parseAesKey(loadKeys(dataDir)[id])
+  if (manual) return { key: manual, source: 'manual' }
+  const server = unreal.parseAesKey(serverKey)
+  return server ? { key: server, source: 'server' } : { key: null, source: null }
+}
+
+/**
+ * Сохранить ручной ключ игры (пустой — удалить). Ключ проверяется по пакам игры:
+ * неподходящий не сохраняется, чтобы не прятать за ним ключ из каталога.
+ */
+async function setKey({ dataDir, id, installPath, key }) {
+  const keys = loadKeys(dataDir)
+  const raw = String(key || '').trim()
+  if (!raw) {
+    delete keys[id]
+  } else {
+    const buf = unreal.parseAesKey(raw)
+    if (!buf) return { error: 'Ключ — 64 шестнадцатеричных символа (можно с 0x в начале) или 44 символа base64.' }
+    const ctx = detect(installPath)
+    if (ctx?.engine === 'unreal') {
+      const enc = unreal.encryption({ ...ctx, aesKey: buf })
+      if (enc?.keyState === 'bad') return { error: 'Ключ не подходит: индекс паков игры им не расшифровывается.' }
+    }
+    keys[id] = unreal.formatAesKey(buf)
+  }
+  await fs.promises.mkdir(dataDir, { recursive: true })
+  const file = keysPath(dataDir)
+  await fs.promises.writeFile(file + '.part', JSON.stringify(keys, null, 2), 'utf8')
+  await fs.promises.rename(file + '.part', file)
+  return { ok: true }
+}
+
+// Состояние для карточки игры: какой движок, стоит ли перевод.
+// aesKey/keySource — ключ паков Unreal (см. resolveKey)
+function status(installPath, { aesKey = null, keySource = null } = {}) {
   const ctx = detect(installPath)
   if (!ctx) return { supported: false }
+  ctx.aesKey = aesKey
+  const encryption = ctx.module.encryption?.(ctx) || null
   return {
     supported: true,
     engine: ctx.engine,
@@ -38,8 +87,10 @@ function status(installPath) {
     nativeRussian: !!ctx.nativeRussian,
     runtime: !!ctx.module.runtime,
     backend: ctx.backend,
-    // Перевод заведомо невозможен (подпись/шифрование паков Unreal) — причина для панели
+    // Перевод заведомо невозможен (подпись паков Unreal) — причина для панели
     blocked: ctx.module.precheck?.(ctx) || null,
+    // Зашифрованные паки Unreal: { encrypted, total, keyState: none|ok|bad, keySource }
+    encryption: encryption && { ...encryption, keySource: aesKey ? keySource : null },
   }
 }
 
@@ -116,12 +167,13 @@ async function stopServer() {
 let running = null // { abort: AbortController, installPath }
 
 /**
- * @param {{ installPath: string, dataDir: string, onProgress?: (p: object) => void }} opts
+ * @param {{ installPath: string, dataDir: string, aesKey?: Buffer|null, onProgress?: (p: object) => void }} opts
  */
-async function translate({ installPath, dataDir, onProgress }) {
+async function translate({ installPath, dataDir, aesKey = null, onProgress }) {
   if (running) throw new Error('Перевод другой игры уже идёт')
   const ctx = detect(installPath)
   if (!ctx) throw new Error('Движок игры не поддерживается (пока Ren\'Py, RPG Maker MV/MZ, Godot, Unity и Unreal)')
+  ctx.aesKey = aesKey
   const abort = new AbortController()
   running = { abort, installPath }
   const progress = (p) => { try { onProgress?.(p) } catch { /* окно закрыто */ } }
@@ -256,4 +308,4 @@ async function revert(installPath) {
   return { ok: true }
 }
 
-module.exports = { status, translate, cancel, revert, detect, startServer, stopServer }
+module.exports = { status, translate, cancel, revert, detect, startServer, stopServer, setKey, resolveKey }

@@ -1,12 +1,13 @@
+import type { ReactNode } from 'react';
 import { IconLock, IconUsers } from '@tabler/icons-react';
 import type { Community } from '../../../api/community';
 import { categoryLabel } from '../formats';
 import VerifiedBadge from '../../../components/VerifiedBadge';
 
-type CommunityDetailHeroProps = { community: Community; creatorName: string; creatorAvatar: string };
+type CommunityDetailHeroProps = { community: Community; creatorName: string; creatorAvatar: string; action?: ReactNode };
 
 /** Обложка сообщества: метки, название, описание; ниже — владелец и число участников. */
-export default function CommunityDetailHero({ community: c, creatorName, creatorAvatar }: CommunityDetailHeroProps) {
+export default function CommunityDetailHero({ community: c, creatorName, creatorAvatar, action }: CommunityDetailHeroProps) {
   const cover = c.cover_url || c.game?.header_image || c.game?.banner_url;
   return (
     <section className="tl-panel mb-8 overflow-hidden">
@@ -34,7 +35,8 @@ export default function CommunityDetailHero({ community: c, creatorName, creator
           <p className="tl-head tl-muted text-[10px] font-bold uppercase tracking-[.2em]">Владелец</p>
           <p className="tl-head mt-0.5 text-[11px] font-bold text-white">{creatorName}</p>
         </div>
-        <span className="ml-auto flex items-center gap-1.5 text-[var(--muted)]" title="Участников">
+        {action && <div className="ml-auto">{action}</div>}
+        <span className={`${action ? '' : 'ml-auto '}flex items-center gap-1.5 text-[var(--muted)]`} title="Участников">
           <IconUsers size={16} />
           <span className="tl-term text-[16px] text-accent">{c.members_count}</span>
         </span>

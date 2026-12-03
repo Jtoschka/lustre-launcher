@@ -6,6 +6,7 @@ import type { Msg } from '../model';
 import { callTitle, fmtClock, fmtDuration, fmtBytes, msgPreview, nameColor } from '../model';
 import { ChatAvatar, DeliveryMark, RichText, isEmojiOnly } from './ui';
 import { QUICK_REACTIONS } from '../../../api/chat';
+import GameInviteCard from './GameInviteCard';
 
 export interface BubbleCtx {
   myId: number;
@@ -212,6 +213,7 @@ export const MessageBubble = memo(function MessageBubble({ m, first, last, selec
               </p>
             ) : (
               <>
+                {m.kind === 'game_invite' && !!m.game_id && <GameInviteCard gameId={m.game_id} mine={mine} />}
                 {m.attachment_url && (
                   <Attachment m={m} onOpen={() => ctx.onOpenMedia(m)} overlayMeta={isMedia && !m.content && !reactions.length ? meta : null} />
                 )}

@@ -4,6 +4,7 @@ import api, { startSessionKeepAlive } from "../api";
 import { broadcastLauncherTheme } from "../components/profileThemes";
 import { resetCaches } from "../api/catalog";
 import { useConnectivity } from "./ConnectivityContext";
+import { SIGNED_IN_EVENT, type SignedInDetail } from "../utils/extSlots";
 
 
 type Profile = {
@@ -17,6 +18,7 @@ type Profile = {
     level: number;
     xp: number;
     is_pro: boolean;
+    nick_style?: string;
     // оформление профиля
     frame_id: string;
     avatar_frame_scale?: number;
@@ -34,6 +36,7 @@ type User = {
     role?: 'user' | 'moderator' | 'manager' | 'admin';
     email_verified?: boolean;
     trusted_device_days?: number;
+    created_at?: string;
     profile: Profile;
 };
 
@@ -177,6 +180,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
         }
     };
+
+    // Вошли (или аккаунт сменился) — сообщаем модулям, которым это нужно
+    const userId = user?.id;
+    useEffect(() => {
+        if (!userId || offline) return;
+        window.dispatchEvent(new CustomEvent<SignedInDetail>(SIGNED_IN_EVENT, { detail: { id: userId, created_at: user?.created_at } }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [userId, offline]);
 
     // Пока пользователь в аккаунте — продлеваем сессию заранее (иначе через 72 ч выход)
     const signedIn = !!user;

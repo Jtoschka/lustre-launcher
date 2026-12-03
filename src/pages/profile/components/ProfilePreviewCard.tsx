@@ -1,7 +1,8 @@
 import { Camera, Image as ImageIcon, Loader2 } from 'lucide-react';
 import AvatarFrame from '../../../components/AvatarFrame';
 import RankPlate from '../../../components/RankPlate';
-import ProBadge, { PRO_NICK_CLASS } from '../../../components/ProBadge';
+import ProBadge from '../../../components/ProBadge';
+import { proNick } from '../../../utils/proNick';
 import { PROFILE_THEMES } from '../../../components/profileThemes';
 import { parseTags } from '../constants';
 
@@ -62,8 +63,8 @@ export default function ProfilePreviewCard({ profile, onAvatarClick, onBannerCli
 
         <h4 className="tl-pixel text-white text-[13px] mt-3 flex items-center gap-2 flex-wrap">
           <span
-            className={profile?.is_pro ? PRO_NICK_CLASS : ''}
-            style={profile?.is_pro ? undefined : { textShadow: 'var(--glow)' }}
+            className={proNick(profile).className}
+            style={profile?.is_pro ? proNick(profile).style : { textShadow: 'var(--glow)' }}
           >
             {profile.display_name || 'Новый игрок'}
           </span>

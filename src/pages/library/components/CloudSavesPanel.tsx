@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Cloud, CloudUpload, FolderOpen, History, Loader2, RotateCcw, Trash2 } from 'lucide-react';
+import { Cloud, CloudUpload, FolderOpen, History, Loader2, Pin, PinOff, RotateCcw, Trash2 } from 'lucide-react';
 import { useDialog } from '../../../components/Dialogs';
 import {
-  apiErrorText, deleteCloudSave, findSaveFolder, formatBytes, gameMeta, getCloudSaves, localState,
+  apiErrorText, deleteCloudSave, pinCloudSave, findSaveFolder, formatBytes, gameMeta, getCloudSaves, localState,
   restoreSaves, setLocalState, uploadSaves, cloudSavesAvailable,
   type CloudSaveVersion, type CloudSavesInfo, type SaveFolder,
 } from '../../../api/cloudSaves';
@@ -107,6 +107,16 @@ export default function CloudSavesPanel({ gameId, gameDir }: { gameId: number; g
       await load();
     } catch (e) {
       setError(apiErrorText(e, 'Не удалось удалить версию'));
+    }
+  };
+
+  // закреплённая версия переживает ротацию: не удалится, когда накопятся новые
+  const togglePin = async (v: CloudSaveVersion) => {
+    try {
+      await pinCloudSave(gameId, v.id, !v.pinned);
+      await load();
+    } catch (e) {
+      setError(apiErrorText(e, 'Не удалось закрепить версию'));
     }
   };
 
@@ -218,8 +228,12 @@ export default function CloudSavesPanel({ gameId, gameDir }: { gameId: number; g
                   {info?.versions.map((v) => (
                     <li key={v.id} className="flex items-center gap-2">
                       <span className="tl-term min-w-0 flex-1 truncate text-[13px] text-pearl/80" title={v.device_name}>
+                        {v.pinned && <Pin size={11} className="mr-1 inline text-accent" />}
                         {when(v.created_at)} · {formatBytes(v.size)}{v.device_name ? ` · ${v.device_name}` : ''}
                       </span>
+                      <button type="button" title={v.pinned ? 'Открепить: версия снова может удалиться при ротации' : 'Закрепить: версия не удалится, когда накопятся новые'} onClick={() => void togglePin(v)} className={v.pinned ? 'text-accent hover:text-[var(--muted)]' : 'text-[var(--muted)] hover:text-accent'}>
+                        {v.pinned ? <PinOff size={12} /> : <Pin size={12} />}
+                      </button>
                       <button type="button" title="Восстановить эту версию" disabled={!!busy} onClick={() => void restore(v)} className="text-[var(--muted)] hover:text-accent"><RotateCcw size={12} /></button>
                       <button type="button" title="Удалить из облака" onClick={() => void remove(v)} className="text-[var(--muted)] hover:text-[#ff5b8a]"><Trash2 size={12} /></button>
                     </li>

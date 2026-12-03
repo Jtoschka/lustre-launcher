@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CircleUserRound, Info, Library, RotateCw, ShoppingBag, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { refreshPage } from '../../utils/pageRefresh';
 import { BottomTab, type SectionLink } from './components/BottomTab';
 
 type Section = {
@@ -116,7 +117,7 @@ export const NavbarBottom = () => {
       <div className="relative z-10 flex items-center gap-4 max-md:hidden">
         <button type="button" aria-label="Назад" onClick={() => navigate(-1)} className="cursor-pointer text-[var(--muted)] transition-all hover:text-accent"><ArrowLeft size={20} /></button>
         <button type="button" aria-label="Вперёд" onClick={() => navigate(1)} className="cursor-pointer text-[var(--muted)] transition-all hover:text-accent"><ArrowRight size={20} /></button>
-        <button type="button" aria-label="Перезагрузить страницу" title="Перезагрузить страницу (F5)" onClick={() => window.location.reload()} className="group cursor-pointer text-[var(--muted)] transition-all hover:text-accent">
+        <button type="button" aria-label="Обновить страницу" title="Обновить страницу (F5 — перезагрузить всё)" onClick={refreshPage} className="group cursor-pointer text-[var(--muted)] transition-all hover:text-accent">
           <RotateCw size={18} className="transition-transform duration-300 group-hover:rotate-90" />
         </button>
       </div>

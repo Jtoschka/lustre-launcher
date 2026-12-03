@@ -23,10 +23,10 @@ function Verdict({ s }: { s?: ScanSourceSummary }) {
   }
   const named = s.threats.filter((t) => !/^unknown$/i.test(t));
   const threats = named.length ? named : s.threats;
-  const soft = softThreatKind(s.threats);
+  const soft = softThreatKind(s.threats, s.source_key);
   const pua = soft !== null;
   // находки вперемешку: PUA и известные ложные срабатывания — жёлтым, остальное — красным
-  const isSoft = (t: string) => /^PUA:/i.test(t) || isLikelyFalsePositive(t);
+  const isSoft = (t: string) => /^PUA:/i.test(t) || isLikelyFalsePositive(t, s.source_key);
   const softList = threats.filter(isSoft);
   const hardList = threats.filter((t) => !isSoft(t));
   return (

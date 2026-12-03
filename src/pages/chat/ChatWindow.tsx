@@ -38,7 +38,7 @@ type Deleting =
  * embedded — чат внутри другого экрана (игровой оверлей): без оконной шапки, по высоте
  * родителя; targetUserId — открыть диалог с этим пользователем (targetNonce — повторно).
  */
-export default function ChatWindow({ embedded = false, targetUserId, targetNonce = 0 }: { embedded?: boolean; targetUserId?: number; targetNonce?: number } = {}) {
+export default function ChatWindow({ embedded = false, targetUserId, targetNonce = 0, attachFiles }: { embedded?: boolean; targetUserId?: number; targetNonce?: number; /** файлы для отправки в открытый диалог (Pro-оверлей: скриншот) */ attachFiles?: { files: File[]; n: number } | null } = {}) {
   const { user } = useAuth();
   const me = useMemo(() => ({
     id: user?.id ?? 0,
@@ -60,6 +60,7 @@ export default function ChatWindow({ embedded = false, targetUserId, targetNonce
   const [forwarding, setForwarding] = useState<number[] | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [attach, setAttach] = useState<File[] | null>(null);
+  useEffect(() => { if (attachFiles?.files.length) setAttach(attachFiles.files); }, [attachFiles?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const [viewer, setViewer] = useState<Msg | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');

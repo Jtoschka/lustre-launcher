@@ -37,6 +37,8 @@ const REASON_TEXT: Record<string, string> = {
   telegram: 'Telegram отклонил вход.',
   provider: 'Провайдер не настроен.',
   expired: 'Время входа истекло.',
+  account_banned: 'Аккаунт заблокирован. Войдите по логину и паролю, чтобы узнать причину и срок.',
+  ip_banned: 'Вход с вашего IP-адреса заблокирован.',
 };
 
 function reasonText(reason?: string): string {

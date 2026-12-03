@@ -38,8 +38,13 @@ npm run lint
 npm run dist       # установщик в папку из build.directories.output
 ```
 
-Перед `npm run dist` положите в `vendor/` 7-Zip, qBittorrent и bergamot — откуда их взять,
-описано в [vendor/README.md](vendor/README.md).
+Перед `npm run dist` положите в `vendor/` 7-Zip, qBittorrent и bergamot: `node scripts/fetch-vendor.cjs`
+скачает их с официальных сайтов и сверит по SHA-256 с [vendor/vendor.lock.json](vendor/vendor.lock.json)
+(подробнее — [vendor/README.md](vendor/README.md)).
+
+Официальные установщики собираются из этого репозитория в GitHub Actions
+([.github/workflows/release-public.yml](.github/workflows/release-public.yml)) и подписываются —
+см. [политику подписи кода](CODE_SIGNING_POLICY.md).
 
 ### Адрес сервера
 

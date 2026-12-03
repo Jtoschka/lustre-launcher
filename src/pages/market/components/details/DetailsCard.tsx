@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Building2, Disc, Calendar, Shield, Tags, Languages, Clock } from 'lucide-react';
+import { Building2, Disc, Calendar, Shield, Tags, Languages, Clock, GitBranch, RefreshCw } from 'lucide-react';
 import type { Game } from '../../types';
 import { formatPlaytime } from '../../../../utils/playtime';
 
@@ -44,6 +44,12 @@ const DetailsCard = ({ game, formatDate, playtimeMs }: DetailsCardProps) => {
       )}
       {game.release_date && (
         <InfoRow icon={<Calendar size={13} />} label="Дата выхода" value={formatDate(game.release_date)} />
+      )}
+      {game.itch_sync?.version && (
+        <InfoRow icon={<GitBranch size={13} />} label="Актуальная версия" value={game.itch_sync.version} />
+      )}
+      {game.itch_sync?.page_updated_at && (
+        <InfoRow icon={<RefreshCw size={13} />} label="Обновлено на itch.io" value={formatDate(game.itch_sync.page_updated_at)} />
       )}
       {game.age_rating && (
         <InfoRow icon={<Shield size={13} />} label="Возрастной рейтинг" value={game.age_rating} />

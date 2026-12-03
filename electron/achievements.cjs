@@ -12,6 +12,10 @@
 //   tenoke    — TENOKE: SteamData/user_stats.ini, [ACHIEVEMENTS] "ИМЯ" = {unlocked = true, time = …}
 //   cream     — CreamAPI: [ИМЯ] achieved=true unlocktime=…
 //   razor     — Razor1911: строки «ИМЯ 1 время»
+//   ali213    — ALI213: Profile/<профиль>/Stats/Achievements.Bin, [ИМЯ] HaveAchieved=1 HaveAchievedTime=…
+//   hoodlum   — Hoodlum / DARKSiDERS: [Achievements] ИМЯ=1, [AchievementsUnlockTimes] ИМЯ=время
+//               (Achievement Watcher; узнаётся и по содержимому в файлах других форматов)
+//   sse       — SmartSteamEmu: stats.bin, двоичный; имена — CRC32, отдаются как «crc32:<hex>»
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -32,10 +36,40 @@ function bases() {
   return { appData, localAppData, pub, documents, programData: env.PROGRAMDATA || 'C:\\ProgramData' }
 }
 
+// Игры, у которых крэк пишет достижения под другим appid (как в Hydra)
+const ALT_APP_IDS = {
+  205100: ['217980', '31292'], // Dishonored
+}
+
+/** appid игры и его запасные варианты */
+function appIdsOf(appId) {
+  const id = String(appId)
+  return [id, ...(ALT_APP_IDS[id] || [])]
+}
+
+/**
+ * Goldberg/GSE иногда кладёт achievements.json на уровень глубже:
+ * <Saves>/<appid>/<подпапка>/achievements.json
+ */
+function nestedGoldbergFiles(appId) {
+  const { appData } = bases()
+  const out = []
+  for (const root of ['GSE Saves', 'Goldberg SteamEmu Saves']) {
+    const dir = path.join(appData, root, String(appId))
+    let items = []
+    try { items = fs.readdirSync(dir, { withFileTypes: true }) } catch { continue }
+    for (const it of items) if (it.isDirectory()) out.push({ file: path.join(dir, it.name, 'achievements.json'), kind: 'goldberg' })
+  }
+  return out
+}
+
 /** Известные места файлов достижений для appid: [{ file, kind }] (существование не проверяется) */
 function knownFiles(appId) {
+  return appIdsOf(appId).flatMap((id) => [...knownFilesFor(id), ...nestedGoldbergFiles(id)])
+}
+
+function knownFilesFor(id) {
   const { appData, localAppData, pub, documents, programData } = bases()
-  const id = String(appId)
   const f = (kind, ...parts) => ({ file: path.join(...parts), kind })
   return [
     f('goldberg', appData, 'GSE Saves', id, 'achievements.json'),
@@ -58,6 +92,8 @@ function knownFiles(appId) {
     f('rld', programData, 'Steam', 'dodi', id, 'stats', 'achievements.ini'),
     f('cream', appData, 'CreamAPI', id, 'stats', 'CreamAPI.Achievements.cfg'),
     f('razor', appData, '.1911', id, 'achievement'),
+    f('sse', appData, 'SmartSteamEmu', id, 'stats.bin'),
+    f('sse', appData, 'SmartSteamEmu', id, 'User', 'stats.bin'),
   ]
 }
 
@@ -65,12 +101,16 @@ function knownFiles(appId) {
  * Файлы в папке игры (неглубокий обход):
  *   SteamData/user_stats.ini        — TENOKE
  *   3DMGAME/<профиль>/stats/achievements.ini — 3DM
- *   <appid>/achievements.json|ini   — Goldberg с local_save, CODEX-подобные рядом с игрой
+ *   Profile/<профиль>/Stats/Achievements.Bin — ALI213
+ *   <appid>/achievements.json|ini   — Goldberg с local_save, steam_settings/<appid>, CODEX-подобные рядом с игрой
  */
 function filesInGameDir(gameDir, appId) {
   const out = []
   if (!gameDir) return out
-  const id = String(appId)
+  const ids = new Set(appId ? appIdsOf(appId) : [])
+  const profilesOf = (dir) => {
+    try { return fs.readdirSync(dir, { withFileTypes: true }).filter((p) => p.isDirectory()) } catch { return [] }
+  }
   const stack = [{ dir: gameDir, depth: 0 }]
   let visited = 0
   while (stack.length && visited < GAME_DIR_MAX_DIRS) {
@@ -85,13 +125,17 @@ function filesInGameDir(gameDir, appId) {
       if (lower === 'steamdata') {
         out.push({ file: path.join(full, 'user_stats.ini'), kind: 'tenoke' })
       } else if (lower === '3dmgame') {
-        let profiles = []
-        try { profiles = fs.readdirSync(full, { withFileTypes: true }).filter((p) => p.isDirectory()) } catch { /* нет доступа */ }
-        for (const p of profiles) out.push({ file: path.join(full, p.name, 'stats', 'achievements.ini'), kind: '3dm' })
-      } else if (it.name === id) {
+        for (const p of profilesOf(full)) out.push({ file: path.join(full, p.name, 'stats', 'achievements.ini'), kind: '3dm' })
+      } else if (lower === 'profile') {
+        for (const p of profilesOf(full)) out.push({ file: path.join(full, p.name, 'Stats', 'Achievements.Bin'), kind: 'ali213' })
+        if (depth < GAME_DIR_DEPTH) stack.push({ dir: full, depth: depth + 1 })
+      } else if (ids.has(it.name)) {
         out.push({ file: path.join(full, 'achievements.json'), kind: 'goldberg' })
         out.push({ file: path.join(full, 'achievements.ini'), kind: 'default' })
         out.push({ file: path.join(full, 'Stats', 'Achievements.ini'), kind: 'onlinefix' })
+        out.push({ file: path.join(full, 'stats.bin'), kind: 'sse' }) // SmartSteamEmu без StorageOnAppdata
+        out.push({ file: path.join(full, 'stats.ini'), kind: 'hoodlum' })
+        out.push({ file: path.join(full, 'achieve.dat'), kind: 'hoodlum' })
       } else if (depth < GAME_DIR_DEPTH) {
         stack.push({ dir: full, depth: depth + 1 })
       }
@@ -160,8 +204,11 @@ const PARSERS = {
     return out
   },
   default(text) {
+    const ini = iniParse(text)
+    // Hoodlum / DARKSiDERS кладут свой формат в те же имена файлов — узнаём по разделам
+    if (pick(ini, 'AchievementsUnlockTimes')) return PARSERS.hoodlum(text)
     const out = new Map()
-    for (const [name, kv] of Object.entries(iniParse(text))) {
+    for (const [name, kv] of Object.entries(ini)) {
       if (/^steamachievements$/i.test(name)) {
         // CODEX: список «00000=ИМЯ» — имена открытых (время — в разделах самих достижений)
         for (const [k, v] of Object.entries(kv)) if (/^\d+$/.test(k) && v && !out.has(v)) out.set(v, 0)
@@ -220,6 +267,39 @@ const PARSERS = {
     for (const [name, kv] of Object.entries(iniParse(text))) if (truthy(pick(kv, 'achieved'))) out.set(name, toUnix(pick(kv, 'unlocktime')))
     return out
   },
+  hoodlum(text) {
+    const out = new Map()
+    const ini = iniParse(text)
+    const state = pick(ini, 'Achievements') || {}
+    const times = pick(ini, 'AchievementsUnlockTimes') || {}
+    for (const [name, v] of Object.entries(state)) if (String(v).trim() === '1') out.set(name, toUnix(pick(times, name)))
+    return out
+  },
+  /**
+   * SmartSteamEmu stats.bin: int32 LE — число записей, дальше записи по 24 байта:
+   * [0..4) CRC32 api-имени (uint32 LE), [8..12) время открытия, [20..24) значение.
+   * Значение 0/1 — достижение (или статистика), > 1 — статистика. Имени в файле нет,
+   * поэтому отдаём «crc32:<8 hex>»; рендерер сопоставляет со списком достижений игры.
+   */
+  sse(buf) {
+    const out = new Map()
+    if (!Buffer.isBuffer(buf) || buf.length < 4) return out
+    const count = buf.readInt32LE(0)
+    if (count < 0 || 4 + count * 24 !== buf.length) return out
+    for (let i = 0; i < count; i++) {
+      const at = 4 + i * 24
+      if (buf.readInt32LE(at + 20) !== 1) continue
+      out.set(`crc32:${buf.readUInt32LE(at).toString(16).padStart(8, '0')}`, toUnix(buf.readInt32LE(at + 8)))
+    }
+    return out
+  },
+  ali213(text) {
+    const out = new Map()
+    for (const [name, kv] of Object.entries(iniParse(text))) {
+      if (truthy(pick(kv, 'HaveAchieved'))) out.set(name, toUnix(pick(kv, 'HaveAchievedTime')))
+    }
+    return out
+  },
   razor(text) {
     const out = new Map()
     for (const line of text.split(/[\r\n]+/)) {
@@ -235,7 +315,7 @@ function parseFile({ file, kind }) {
   try { st = fs.statSync(file) } catch { return null }
   if (!st.isFile() || st.size > MAX_FILE_BYTES) return null
   let text
-  try { text = fs.readFileSync(file, 'utf8') } catch { return null }
+  try { text = fs.readFileSync(file, kind === 'sse' ? null : 'utf8') } catch { return null }
   try { return (PARSERS[kind] || PARSERS.default)(text) } catch { return null }
 }
 

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Settings, Info, Heart, FolderSearch, Pin, FolderOpen, Trash2 } from 'lucide-react';
+import { Settings, Info, Heart, FolderSearch, Pin, FolderOpen, Trash2, LibraryBig } from 'lucide-react';
 import type { InstalledGame } from '../types';
 
 interface Props {
@@ -16,6 +16,8 @@ interface Props {
   onCreateShortcut: () => void;
   onReveal: () => void;
   onUninstall: () => void;
+  /** удалить из библиотеки (установленная игра удаляется и с компьютера); нет — пункт скрыт */
+  onRemoveFromLibrary?: () => void;
   onOpenStore: () => void;
 }
 
@@ -39,6 +41,7 @@ const GameActionsMenu = ({
   onCreateShortcut,
   onReveal,
   onUninstall,
+  onRemoveFromLibrary,
   onOpenStore,
 }: Props) => (
   <div className="ml-auto flex items-center gap-2 relative" ref={menuRef}>
@@ -126,6 +129,18 @@ const GameActionsMenu = ({
             )}
           </div>
 
+          {onRemoveFromLibrary && (
+            <>
+              <div className="my-1 border-t border-[var(--line)]" />
+              <button
+                onClick={() => { onRemoveFromLibrary(); setMenuOpen(false); }}
+                className={`${item} flex items-center gap-2.5`}
+                title={installed ? 'Игра будет удалена и с компьютера' : undefined}
+              >
+                <LibraryBig size={13} className="text-[#ff5b8a] shrink-0" /> Удалить из библиотеки
+              </button>
+            </>
+          )}
           <div className="my-1 border-t border-[var(--line)]" />
           <button
             disabled

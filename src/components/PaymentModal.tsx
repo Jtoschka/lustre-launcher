@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
-import { formatOrderAmount, getPayment, openPaymentUrl, type PaymentOrderView } from '../api/payments';
+import { formatOrderAmount, getPayment, openPaymentUrl, orderTitle, type PaymentOrderView } from '../api/payments';
 
 interface PaymentModalProps {
   order: PaymentOrderView;
@@ -91,9 +91,7 @@ export function PaymentModal({ order, onPaid, onFailed, onClose }: PaymentModalP
           Оплата заказа №{order.order_id}
         </p>
         <h3 className="tl-pixel text-[15px] text-white mt-2" style={{ textShadow: 'var(--glow)' }}>
-          {order.product_type === 'pro'
-            ? `Lustre Pro · ${order.plan}`
-            : `Пакет: ${order.coins} плодов изгнания`}
+          {orderTitle(order)}
         </h3>
 
         <div
@@ -120,7 +118,7 @@ export function PaymentModal({ order, onPaid, onFailed, onClose }: PaymentModalP
         )}
 
         <p className="tl-term text-[13px] tl-muted mt-4 leading-relaxed">
-          Платёжная форма открылась в браузере. После оплаты статус обновится автоматически — это окно можно держать открытым.
+          Страница оплаты открылась в браузере: выберите СБП или криптовалюту. После оплаты статус обновится автоматически — это окно можно держать открытым.
         </p>
 
         <div className="flex gap-2 mt-5 flex-wrap">

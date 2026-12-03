@@ -144,6 +144,9 @@ export const StoreSubNav = () => {
             <Link to="/news" className={`${SEGMENT} ${pathname.startsWith('/news') ? SEGMENT_ON : SEGMENT_OFF}`}>
               <Newspaper size={15} /> Новости
             </Link>
+            <Link to="/wishlist" className={`${SEGMENT} ${pathname.startsWith('/wishlist') ? SEGMENT_ON : SEGMENT_OFF}`}>
+              <Heart size={15} /> Вишлист
+            </Link>
           </nav>
 
           <GameSearchBox />

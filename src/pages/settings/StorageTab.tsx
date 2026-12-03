@@ -8,11 +8,13 @@ import { StorageDriveCard } from './components/StorageDriveCard';
 import { StorageToolbar } from './components/StorageToolbar';
 import { StorageGameRow } from './components/StorageGameRow';
 import SettingsToggle from './components/SettingsToggle';
+import RemoteDownloadsSettings from './components/RemoteDownloadsSettings';
 import {
   getAppPaths, setAppPaths, effectiveDownloadDir, effectiveInstallDir,
   type AppPaths, type AppPathsPatch,
 } from '../../utils/appPaths';
 import DriveSelect from '../../components/DriveSelect';
+import { uninstallFailed } from '../../utils/uninstallResult';
 
 /**
  * Подключение к qBittorrent из лаунчера: порт веб-интерфейса, логин/пароль,
@@ -431,9 +433,19 @@ export default function StorageTab() {
     if (!ok) return;
     setBusy(true);
     try {
-      for (const id of selected) await electron?.uninstallGame?.(id);
+      const busy: string[] = [];
+      for (const id of selected) {
+        const res = await electron?.uninstallGame?.(id);
+        if (uninstallFailed(res)) busy.push(res.path);
+      }
       setSelected(new Set());
       await scan(true);
+      if (busy.length) {
+        await dlg.alert({
+          title: 'Удалены не все игры',
+          message: `Часть файлов занята, эти папки остались: ${busy.join(', ')}. Закройте игры и окна Проводника с ними и удалите их ещё раз.`,
+        });
+      }
     } finally {
       setBusy(false);
     }
@@ -526,6 +538,8 @@ export default function StorageTab() {
               Если установщик не распознан или не справился, откроется его обычный мастер.
             </p>
           </div>
+
+          <RemoteDownloadsSettings />
         </section>
       )}
 

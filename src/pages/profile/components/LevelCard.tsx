@@ -15,9 +15,12 @@ export default function LevelCard({ profile, activeTheme }: LevelCardProps) {
 
   return (
     <div className="mt-[18px]">
-      <div className="flex items-center justify-between tl-term text-[16px] tl-muted mb-2.5 gap-3 flex-wrap">
-        <RankPlate level={level} size="md" />
-        <span>{progress.current.toLocaleString('ru-RU')} / {progress.goal.toLocaleString('ru-RU')} XP</span>
+      {/* плашка звания — своей строкой и без декоративных вставок: колонка бывает узкой */}
+      <div className="mb-2.5 max-w-full">
+        <RankPlate level={level} size="md" compact />
+      </div>
+      <div className="tl-term mb-2 text-[16px] tl-muted">
+        {progress.current.toLocaleString('ru-RU')} / {progress.goal.toLocaleString('ru-RU')} XP
       </div>
       {/* полоса опыта в стиле плашки: рамка цвета эры, заполнение — полосы цвета темы */}
       <div className="h-2.5 p-px" style={{ border: `1px solid ${era.color}` }}>

@@ -12,6 +12,7 @@ import { BELL_REFRESH_EVENT } from '../utils/bell';
 import { needsEmail } from '../utils/accountEmail';
 import { nativeNotify } from '../utils/nativeNotify';
 import { useImportantNews } from './chatbell/useImportantNews';
+import { useSupportBell } from './chatbell/useSupportBell';
 import { getNotifyPrefs, playNotifSound } from '../utils/notifyPrefs';
 import { isChatMuted, syncChatMutes } from '../api/chatMutes';
 import Tooltip from './Tooltip';
@@ -75,6 +76,9 @@ export const ChatBell = () => {
   const needEmail = !!user?.id && needsEmail(user?.email);
   // важные новости: всплывашка при публикации и запись в колокольчике, пока не открыта
   const news = useImportantNews(user?.id);
+  // поддержка: новые ответы на мои обращения; персоналу — обращения без ответа
+  const isStaff = user?.role === 'admin' || user?.role === 'manager';
+  const support = useSupportBell(user?.id, isStaff);
 
   useEffect(() => {
     if (!needEmail || !user?.id) return;
@@ -337,6 +341,8 @@ export const ChatBell = () => {
     (bonusReady ? 1 : 0) +
     (needEmail ? 1 : 0) +
     news.unseen.length +
+    support.replies.length +
+    support.awaiting +
     staffCount;
 
   const unreadConvs = convs.filter((c) => c.unread > 0).slice(0, 4);
@@ -388,6 +394,11 @@ export const ChatBell = () => {
         onMarkAllRead={markAllReadNow}
         importantNews={news.unseen}
         onOpenNews={(id) => { news.markSeen([id]); navigate(`/news?id=${id}`); }}
+        supportReplies={support.replies}
+        onOpenSupportReply={(id) => { support.dropReply(id); navigate(`/support?ticket=${id}`); }}
+        supportAwaiting={support.awaiting}
+        supportAwaitingLatest={support.awaitingLatest}
+        onOpenSupportManage={(id) => navigate(id ? `/support/manage?ticket=${id}` : '/support/manage')}
         extra={AdminBellSection && staffCount > 0 ? <AdminBellSection count={staffCount} onClose={() => setOpen(false)} /> : null}
       />
     </div>

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api';
-import { DOWNLOAD_ANDROID_URL, DOWNLOAD_WINDOWS_URL } from '../../utils/downloads';
+import { downloadAndroidUrl, downloadWindowsUrl } from '../../utils/downloads';
+import { gameKeyArtUrl } from '../../utils/gameBanner';
 import OfficialLinks, { DocLinks } from '../../components/OfficialLinks';
 import './about.css';
 
@@ -13,7 +14,9 @@ import './about.css';
    ============================================================ */
 
 interface ApiGame {
-  id: number;
+  /** сервер отдаёт ID (gorm.Model); id — на всякий случай */
+  ID?: number;
+  id?: number;
   title: string;
   description?: string | null;
   release_date?: string | null;
@@ -22,6 +25,7 @@ interface ApiGame {
   banner_url?: string | null;
   header_image?: string | null;
   features?: unknown;
+  tags?: { name?: string }[] | null;
 }
 
 interface AboutSlide {
@@ -31,7 +35,10 @@ interface AboutSlide {
   year: string;
   age: string;
   tags: string[];
+  /** обложка Steam (capsule_616x353) или картинка игры не из Steam */
   cover: string;
+  /** запасная картинка, если capsule у игры нет */
+  thumb?: string;
   desc: string;
 }
 
@@ -40,6 +47,9 @@ interface AboutCard {
   age: string;
   title: string;
   img: string;
+  year?: string;
+  genre?: string;
+  adult?: boolean;
 }
 
 const S = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/';
@@ -47,9 +57,9 @@ const S = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/';
 /* ---------- статический фолбэк (снимок каталога) ---------- */
 const FALLBACK_SLIDES_CLEAN: AboutSlide[] = [
   { id: 249, adult: false, title: 'PAPERHEAD', year: '2026', age: '18+', tags: ['Синглплеер'], cover: S + '2680280/page_bg_raw.jpg?t=1791732488', desc: 'В волшебном картонном мире что-то пошло не так... Используй покрытый загадочными рунами карандаш, кучу разнообразного оружия и сокрушительный пинок, чтобы пробиться сквозь толпы ужасных исчадий картонного ада.' },
-  { id: 180, adult: false, title: 'Graveyard Keeper 2', year: '2026', age: '16+', tags: ['Синглплеер'], cover: 'https://store.akamai.steamstatic.com/images/storepagebackground/app/4358690?t=1790169326', desc: 'Самый недостоверный симулятор смотрителя на средневековом кладбище возвращается! Восстановите город, управляйте кладбищем, автоматизируйте производство и ведите свою армию нежити в бой.' },
   { id: 136, adult: false, title: 'Valheim', year: '2026', age: '12+', tags: ['Синглплеер', 'Кооп'], cover: S + '892970/page_bg_raw.jpg?t=1790220314', desc: 'Симулятор выживания и исследования для компании от 1 до 10 человек. Вас ждёт процедурно генерируемый мир, пропитанный духом скандинавских мифов.' },
   { id: 135, adult: false, title: 'Breathedge 2', year: '2026', age: '18+', tags: ['Синглплеер'], cover: S + '2412960/e65036bad87fc4d381c8d66438d94d0ac245bbcb/page_bg_raw.jpg?t=1788324312', desc: 'Выживайте на краю космоса! Создавайте и улучшайте инструменты, добывайте ресурсы и защитите галактику, летящую в тартарары.' },
+  { id: 180, adult: false, title: 'Graveyard Keeper 2', year: '2026', age: '16+', tags: ['Синглплеер'], cover: S + '4358690/header.jpg', desc: 'Самый недостоверный симулятор смотрителя на средневековом кладбище возвращается! Восстановите город, управляйте кладбищем, автоматизируйте производство и ведите свою армию нежити в бой.' },
 ];
 const FALLBACK_SLIDES_ADULT: AboutSlide[] = [
   { id: 354, adult: true, title: 'Beauties of Blackfall', year: '2026', age: '18+', tags: ['Синглплеер'], cover: 'https://img.itch.zone/aW1nLzMwOTEzMzgxLnBuZw==/original/ji%2FM4m.png', desc: 'Эротический кулинарный боевой дек-билдер: собирайте колоду приёмов и блюд, сражайтесь и продвигайтесь сквозь тёмный городок Blackfall.' },
@@ -105,47 +115,78 @@ const featureTags = (f: unknown): string[] => {
   return out.length ? out : ['Синглплеер'];
 };
 
+/** capsule_616x353 есть не у всех игр Steam — тогда берём header_image */
+const artFallback = (g: AboutSlide) => (e: SyntheticEvent<HTMLImageElement>) => {
+  const img = e.currentTarget;
+  if (g.thumb && img.src !== g.thumb) img.src = g.thumb;
+};
+
 const toSlide = (g: ApiGame): AboutSlide => ({
-  id: g.id,
+  id: Number(g.ID ?? g.id) || 0,
   adult: !!g.is_adult,
   title: g.title,
   year: String(g.release_date || '').slice(0, 4),
   age: g.age_rating || '—',
   tags: featureTags(g.features),
-  cover: g.banner_url || g.header_image || '',
+  cover: gameKeyArtUrl(g),
+  thumb: g.header_image || g.banner_url || '',
   desc: stripHtml(g.description).slice(0, 230) || 'Игра каталога Lustre — подробности на странице.',
 });
 
 const toCard = (g: ApiGame): AboutCard => ({
-  id: g.id,
+  id: Number(g.ID ?? g.id) || 0,
   age: g.age_rating || '—',
   title: g.title,
   img: g.header_image || g.banner_url || '',
+  year: validYear(g.release_date) ? String(g.release_date).slice(0, 4) : '',
+  genre: g.tags?.find((t) => t?.name)?.name || '',
+  adult: !!g.is_adult,
 });
 
 /* ---------- живые данные (публичный API, без авторизации) ---------- */
-async function loadLive() {
+interface AboutData {
+  slides: AboutSlide[];
+  rowNew: AboutCard[];
+  rowAdded: AboutCard[];
+  rowAdult: AboutCard[];
+  total: number;
+  adultCount: number;
+}
+
+const ROW_SIZE = 14;
+
+async function loadLive(): Promise<AboutData> {
   const [cleanRes, adultRes, listRes, totalRes, adultCountRes] = await Promise.all([
     api.get('/games/', { params: { limit: 40, sort: 'date-new', adult: '0' } }),
     api.get('/games/', { params: { limit: 40, sort: 'date-new', adult: '1' } }),
-    api.get('/games/', { params: { limit: 22, sort: 'added-new', adult: '0' } }),
+    api.get('/games/', { params: { limit: 30, sort: 'added-new', adult: '0' } }),
     api.get('/games/', { params: { limit: 1 } }),
     api.get('/games/', { params: { limit: 1, adult: '1' } }),
   ]);
-  const clean = (cleanRes.data as ApiGame[]).filter(g => validYear(g.release_date)).slice(0, 4).map(toSlide);
-  const adult = (adultRes.data as ApiGame[]).filter(g => validYear(g.release_date)).slice(0, 4).map(toSlide);
-  const list = (listRes.data as ApiGame[]).map(toCard).filter(c => c.img);
+  const cleanGames = (cleanRes.data as ApiGame[]).filter(g => validYear(g.release_date));
+  const adultGames = (adultRes.data as ApiGame[]).filter(g => validYear(g.release_date));
+  // слайдер «Топ новинки»: три обычные игры и три 18+
+  const clean = cleanGames.filter(g => g.banner_url || g.header_image).slice(0, 3).map(toSlide);
+  const adult = adultGames.filter(g => g.banner_url || g.header_image).slice(0, 3).map(toSlide);
+  const rowNew = cleanGames.map(toCard).filter(c => c.img).slice(0, ROW_SIZE);
+  const seen = new Set(rowNew.map(c => c.id));
+  const rowAdded = (listRes.data as ApiGame[]).map(toCard).filter(c => c.img && !seen.has(c.id)).slice(0, ROW_SIZE);
+  const rowAdult = adultGames.map(toCard).filter(c => c.img).slice(0, ROW_SIZE);
   const total = Number(totalRes.headers['x-total-count']) || 0;
   const adultCount = Number(adultCountRes.headers['x-total-count']) || 0;
-  if (!clean.length || !list.length) throw new Error('empty');
-  return {
-    slides: [...clean, ...adult],
-    grid: list.slice(0, 12),
-    marquee: list,
-    total,
-    adultCount,
-  };
+  if (!clean.length || !rowNew.length) throw new Error('empty');
+  return { slides: [...clean, ...adult], rowNew, rowAdded, rowAdult, total, adultCount };
 }
+
+const FALLBACK_DATA: AboutData = {
+  slides: [...FALLBACK_SLIDES_CLEAN.slice(0, 3), ...FALLBACK_SLIDES_ADULT.slice(0, 3)]
+    .map((s) => ({ ...s, thumb: s.cover, cover: gameKeyArtUrl({ header_image: s.cover }) })),
+  rowNew: FALLBACK_GRID,
+  rowAdded: FALLBACK_MARQUEE.slice(FALLBACK_GRID.length),
+  rowAdult: [],
+  total: 262,
+  adultCount: 128,
+};
 
 /* ---------- пиксельные иконки (SVG defs) ---------- */
 const ICONS: Record<string, ReactNode> = {
@@ -219,7 +260,8 @@ function StatCounter({ to }: { to: number }) {
   return <div className="num" ref={ref}>{val}</div>;
 }
 
-/* ---------- слайдер новинок ---------- */
+/* ---------- слайдер «Топ новинки»: большой слайд + список справа ---------- */
+// Обложки игр 18+ размыты: страница открыта всем, без подтверждения возраста.
 function NewSlider({ slides }: { slides: AboutSlide[] }) {
   const [cur, setCur] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -235,183 +277,168 @@ function NewSlider({ slides }: { slides: AboutSlide[] }) {
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced || paused || count < 2) return;
-    timer.current = window.setInterval(() => setCur((c) => (c + 1) % count), 6000);
-    return () => { if (timer.current) window.clearInterval(timer.current); };
-  }, [paused, count]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft') setCur((c) => (c - 1 + count) % count);
-      if (e.key === 'ArrowRight') setCur((c) => (c + 1) % count);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [count]);
+    // отсчёт заново после каждого переключения: выбранный вручную слайд не перелистнётся сразу
+    timer.current = window.setTimeout(() => setCur((c) => (c + 1) % count), 6000);
+    return () => { if (timer.current) window.clearTimeout(timer.current); };
+  }, [paused, count, cur]);
 
   const touchX = useRef<number | null>(null);
+  const cleanCount = slides.filter((g) => !g.adult).length;
+  const kicker = (g: AboutSlide, i: number) => (g.adult ? `18+ · Топ новинка #${i - cleanCount + 1}` : `Топ новинка #${i + 1}`);
 
   return (
     <section
-      className="slider"
-      aria-label="Новинки игр"
+      className="top-slider"
+      aria-roledescription="слайдер"
+      aria-label="Топ новинки"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      <div
-        className="slides"
-        onTouchStart={(e) => { touchX.current = e.touches[0].clientX; setPaused(true); }}
-        onTouchEnd={(e) => {
-          if (touchX.current !== null) {
-            const dx = e.changedTouches[0].clientX - touchX.current;
-            if (Math.abs(dx) > 44) setCur((c) => (dx < 0 ? (c + 1) % count : (c - 1 + count) % count));
-          }
-          touchX.current = null;
-          setPaused(false);
-        }}
-      >
-        {slides.map((g, i) => (
-          <article key={`${g.id}-${i}`} className={`slide${i === cur ? ' on' : ''}`}>
-            <div className="bg" style={{ backgroundImage: `url('${g.cover}')` }} />
-            <div className="veil" />
-            {g.adult && <span className="adult-mark">18+ ADULT</span>}
-            <div className="content">
-              <span className="s-kicker">Новинка · #{i + 1} из {count}</span>
-              <div className="s-meta">
-                <span className="m-chip year">{g.year}</span>
-                <span className="m-chip age">{g.age}</span>
-                {g.tags.map((t) => <span className="m-chip" key={t}>{t}</span>)}
+      <div className="slider">
+        <div
+          className="slides"
+          onTouchStart={(e) => { touchX.current = e.touches[0].clientX; setPaused(true); }}
+          onTouchEnd={(e) => {
+            if (touchX.current !== null) {
+              const dx = e.changedTouches[0].clientX - touchX.current;
+              if (Math.abs(dx) > 44) setCur((c) => (dx < 0 ? (c + 1) % count : (c - 1 + count) % count));
+            }
+            touchX.current = null;
+            setPaused(false);
+          }}
+        >
+          {slides.map((g, i) => (
+            <article key={`${g.id}-${i}`} className={`slide${i === cur ? ' on' : ''}${g.adult ? ' adult' : ''}`} aria-hidden={i !== cur}>
+              <img className="bg" src={g.cover} alt="" decoding="async" onError={artFallback(g)} />
+              <div className="veil" />
+              {g.adult && <span className="adult-mark">18+</span>}
+              <div className="content">
+                <span className={`s-kicker${g.adult ? ' ad' : ''}`}>{kicker(g, i)}</span>
+                <div className="s-meta">
+                  <span className="m-chip year">{g.year}</span>
+                  <span className="m-chip age">{g.age}</span>
+                  {g.tags.map((t) => <span className="m-chip" key={t}>{t}</span>)}
+                </div>
+                <h3>{g.title}</h3>
+                {g.adult
+                  ? <p className="s-desc">Обложка и описание видны в каталоге после подтверждения возраста.</p>
+                  : <p className="s-desc">{g.desc}</p>}
+                <div className="s-cta">
+                  <Link className="btn solid" to={`/games/${g.id}`} tabIndex={i === cur ? 0 : -1}>Открыть в каталоге</Link>
+                </div>
               </div>
-              <h3>{g.title}</h3>
-              <p className="s-desc">{g.desc}</p>
-              <div className="s-cta">
-                <Link className="btn solid" to={`/games/${g.id}`}>Подробнее</Link>
-                <Link className="btn" to="/store">В каталог</Link>
-              </div>
-            </div>
-          </article>
-        ))}
+            </article>
+          ))}
+        </div>
+        <button className="arrow prev" type="button" aria-label="Предыдущая новинка" onClick={() => go(cur - 1)}>‹</button>
+        <button className="arrow next" type="button" aria-label="Следующая новинка" onClick={() => go(cur + 1)}>›</button>
       </div>
-      <button className="arrow prev" type="button" aria-label="Предыдущая игра" onClick={() => go(cur - 1)}>‹</button>
-      <button className="arrow next" type="button" aria-label="Следующая игра" onClick={() => go(cur + 1)}>›</button>
-      <div className="dots" role="tablist" aria-label="Слайды">
+
+      <div className="thumbs" role="tablist" aria-label="Новинки">
         {slides.map((g, i) => (
           <button
-            key={`d-${g.id}-${i}`}
-            className={`dot${i === cur ? ' on' : ''}`}
+            key={`t-${g.id}-${i}`}
             type="button"
-            aria-label={`Слайд ${i + 1}: ${g.title}`}
+            role="tab"
+            aria-selected={i === cur}
+            className={`sl-thumb${i === cur ? ' on' : ''}${g.adult ? ' adult' : ''}`}
             onClick={() => go(i)}
-          />
+          >
+            <span className="pic">
+              <img src={g.thumb || g.cover} alt="" loading="lazy" />
+              {g.adult && <span className="lbl">18+</span>}
+            </span>
+            <span className="txt">
+              <span className="t">{g.title}</span>
+              <span className="m">{[g.year, g.age].filter(Boolean).join(' · ')}</span>
+            </span>
+          </button>
         ))}
       </div>
     </section>
   );
 }
 
-/* ---------- карточка с 3D-наклоном (как TiltCard в библиотеке) ---------- */
-function TiltCard({ card }: { card: AboutCard }) {
-  const innerRef = useRef<HTMLDivElement>(null);
-  const canHover = useMemo(
-    () => typeof window !== 'undefined' &&
-      window.matchMedia('(hover: hover)').matches &&
-      !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-    []
-  );
-  const onMove = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!canHover) return;
-    const el = e.currentTarget;
-    const inner = innerRef.current;
-    const rect = el.getBoundingClientRect();
-    if (!inner || !rect.width || !rect.height) return;
-    const dx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const dy = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    inner.style.transform = `rotateX(${(-dy * 8).toFixed(2)}deg) rotateY(${(dx * 5).toFixed(2)}deg)`;
-    inner.style.filter = 'brightness(1.07)';
+/* ---------- ряд игр: те же карточки, что в каталоге лаунчера (tl-gcard) ---------- */
+function GameRow({ title, icon, tone, items, allTo }: { title: string; icon: string; tone: string; items: AboutCard[]; allTo: string }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState({ start: true, end: false });
+  const update = () => {
+    const el = track.current;
+    if (!el) return;
+    setEdge({ start: el.scrollLeft <= 4, end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 4 });
   };
-  const onLeave = () => {
-    const inner = innerRef.current;
-    if (inner) { inner.style.transform = 'rotateX(0deg) rotateY(0deg)'; inner.style.filter = 'none'; }
+  useEffect(update, [items.length]);
+  const page = (dir: number) => {
+    const el = track.current;
+    if (el) el.scrollBy({ left: dir * Math.max(el.clientWidth * 0.8, 240), behavior: 'smooth' });
   };
+  if (!items.length) return null;
   return (
-    <Link className="g-card rv" to={`/games/${card.id}`} onMouseMove={onMove} onMouseLeave={onLeave}>
-      <div className="g-tilt" ref={innerRef}>
-        <div className="shot">
-          <span className={`age${card.age === '18+' ? ' ad' : ''}`}>{card.age}</span>
-          <img src={card.img} alt={card.title} loading="lazy" />
-        </div>
-        <div className="meta">
-          <span className="t">{card.title}</span>
-          <span className="go">Подробнее →</span>
+    <section className="g-row rv" aria-label={title}>
+      <div className="g-row-head">
+        <h2><span className="ico-wrap" style={{ color: tone }}><Icon id={icon} /></span>{title}</h2>
+        <Link className="btn" to={allTo}>Смотреть все →</Link>
+        <div className="nav">
+          <button type="button" className="btn" onClick={() => page(-1)} disabled={edge.start} aria-label={`Назад: ${title}`}>‹</button>
+          <button type="button" className="btn" onClick={() => page(1)} disabled={edge.end} aria-label={`Вперёд: ${title}`}>›</button>
         </div>
       </div>
-    </Link>
+      <div className="g-row-track" ref={track} onScroll={update}>
+        {items.map((c) => (
+          <Link className={`tl-gcard row-card${c.adult ? ' adult' : ''}`} to={`/games/${c.id}`} key={c.id} title={c.title}>
+            <div className="thumb">
+              <img src={c.img} alt="" loading="lazy" decoding="async" />
+              {c.adult && <span className="lbl" aria-hidden="true">18+</span>}
+            </div>
+            <div className="badges2">
+              {!c.adult && c.age && c.age !== '—' && <span className="tl-chip age">{c.age}</span>}
+              {c.adult && <span className="tl-chip nsfw">NSFW</span>}
+            </div>
+            <div className="body">
+              <h3 className="truncate">{c.title}</h3>
+              <div className="dev truncate">{[c.year, c.genre].filter(Boolean).join(' · ') || '\u00a0'}</div>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }
 
 /* ---------- секции контента ---------- */
 const FEATS: { icon: string; h: string; p: string }[] = [
-  { icon: 'i-monitor', h: 'Каталог игр', p: 'Более 250 игр с фильтрами по возрасту, тегам и языку, поиском и шестью сортировками. Превью со скриншотами и трейлером при наведении.' },
-  { icon: 'i-box', h: 'Библиотека', p: 'Коллекции до 50 игр, витрины профиля, топ-10 избранного и история установок — вся коллекция под рукой.' },
-  { icon: 'i-chat', h: 'Чат и звонки', p: 'Личные и групповые чаты с вложениями, голосовые и видеозвонки, демонстрация экрана — прямо в лаунчере.' },
-  { icon: 'i-users', h: 'Сообщества', p: 'Обсуждения, посты с картинками и мастерская. Друзья, заявки и статусы онлайн — всё в одном месте.' },
-  { icon: 'i-heart', h: 'Стиль профиля', p: 'Рамки аватаров, темы, баннеры, титулы и значки с редкостями. Профиль выглядит так, как хочется тебе.' },
-  { icon: 'i-cart', h: 'Экономика', p: 'Внутренняя валюта, магазин кастомизации и ежедневный бонус. Купленное остаётся навсегда.' },
-  { icon: 'i-shield', h: 'Безопасность', p: 'Двухфакторная аутентификация, привязка телефона и подтверждение входа с мобильного — как Steam Guard.' },
-  { icon: 'i-globe', h: 'Три платформы', p: 'Десктоп для Windows, веб-версия в браузере и мобильное приложение — один аккаунт везде.' },
+  { icon: 'i-download', h: 'Игры в одну кнопку', p: 'Скачивание, распаковка и запуск — лаунчер сам найдёт exe и поставит игру.' },
+  { icon: 'i-bolt', h: 'Обновления сами', p: 'Вышла новая версия раздачи — придёт уведомление и обновление в один клик.' },
+  { icon: 'i-heart', h: 'Вишлист', p: 'Добавь игру, которой ещё нет в каталоге, — сообщим, когда появится.' },
+  { icon: 'i-users', h: 'Играть вместе', p: 'Видно, кто из друзей готов сыграть в ту же игру.' },
+  { icon: 'i-chat', h: 'Чат и звонки', p: 'Сообщения, группы, голос и демонстрация экрана без сторонних программ.' },
+  { icon: 'i-spark', h: 'Профиль-досье', p: 'Карта активности, ДНК игрока, значки и раскладка страницы как хочешь.' },
 ];
 
-const DETAILS: { icon: string; h: string; items: [string, string][] }[] = [
-  {
-    icon: 'i-monitor', h: 'Игры',
-    items: [
-      ['Каталог 250+ игр', 'фильтры, поиск, сортировки, возрастные рейтинги'],
-      ['Превью при наведении', 'скриншоты и трейлер без входа в карточку'],
-      ['Библиотека и коллекции', 'коллекции, избранное, витрины профиля'],
-      ['Загрузка и запуск игр', 'торренты и прямые ссылки с менеджером прогресса (десктоп)'],
-      ['Рекомендации и новости', 'подборки по интересам и лента обновлений'],
-    ],
-  },
-  {
-    icon: 'i-chat', h: 'Общение',
-    items: [
-      ['Чаты', 'личные и групповые, вложения, медиа-галерея, закрепления'],
-      ['Звонки', 'голос и видео 1-на-1, групповые схемы'],
-      ['Демонстрация экрана', 'показывай игру или рабочий стол собеседнику'],
-      ['Сообщества', 'обсуждения, посты, мастерская, инвайты'],
-      ['Друзья', 'заявки по коду, онлайн-статусы, активность'],
-    ],
-  },
-  {
-    icon: 'i-heart', h: 'Стиль и профиль',
-    items: [
-      ['Кастомизация', 'рамки, темы профиля и лаунчера, баннеры, титулы'],
-      ['Значки достижений', 'редкости, секреты и витрина в профиле'],
-      ['Уровень и опыт', 'активность, комментарии и покупки прокачивают профиль'],
-      ['Магазин', 'новые предметы, фильтры и превью на персонаже'],
-    ],
-  },
-  {
-    icon: 'i-shield', h: 'Аккаунт и безопасность',
-    items: [
-      ['2FA', 'код из приложения-аутентификатора при входе'],
-      ['Подтверждение с телефона', 'вход подтверждается в мобильном приложении'],
-      ['Доверенные устройства', 'список сессий и отзыв в один клик'],
-      ['Автономный режим', 'библиотека и настройки доступны без сети'],
-    ],
-  },
+// Тарифы Lustre Pro — как в controllers/pro.go (proPlans) на сервере: меняются там — поправить здесь
+const PRO_PLANS: { id: string; title: string; price: number; old?: number; note: string; hit?: string }[] = [
+  { id: 'month', title: 'Месяц', price: 149, old: 249, note: '≈ 5 ₽ в день · +300 плодов изгнания' },
+  { id: 'quarter', title: '3 месяца', price: 349, old: 447, note: '116 ₽ в месяц · −22% · до 450 плодов', hit: 'Хит' },
+  { id: 'year', title: 'Год', price: 999, old: 1788, note: '83 ₽ в месяц · −44% · до 1 800 плодов', hit: 'Выгодно' },
 ];
 
-const PRO_ITEMS: [string, string][] = [
-  ['Бейдж и подсветка ника', 'градиент виден в чате, комментариях и ленте'],
-  ['Эксклюзивная косметика', 'рамки, темы и баннер только для подписчиков'],
-  ['Двойной ежедневный бонус', '+500 плодов вместо +250'],
-  ['Ежемесячная выплата', '150–300 плодов изгнания каждый месяц'],
-  ['Крупные лимиты', '30 групп, 50 участников, 50 подборок, видео в чате до 200 МБ'],
-  ['Ранний доступ и приоритет', 'новые функции и обращения в поддержку первыми'],
+const PRO_PERKS: [string, string][] = [
+  ['Градиент ника', 'свой цвет или переливающийся градиент — в чате, комментариях и профиле'],
+  ['Анимированные рамки', 'рамки только для Pro и своя рамка из картинки'],
+  ['Pro-витрина в профиле', 'часы, топ недели и редкие достижения на видном месте'],
+  ['Pro-оверлей в игре', 'FPS и нагрузка, гайды, достижения с таймером, галерея скриншотов'],
+  ['Облачные сохранения', '2 ГБ и 20 версий на игру, важные можно закрепить'],
+  ['Плоды изгнания каждый месяц', '150–300 плодов и двойной ежедневный бонус'],
+  ['Крупные лимиты', 'больше групп, подборок и файлов в чате'],
+  ['Ранний доступ', 'новые функции и ответ поддержки — первыми'],
 ];
+
+const nf = (n: number) => new Intl.NumberFormat('ru-RU').format(n);
 
 const FAQ: [string, string][] = [
-  ['Лаунчер бесплатный?', 'Да. Все игры в каталоге бесплатны, подписка Lustre Pro покупает статус, косметику и удобство — не доступ к играм.'],
+  ['Лаунчер бесплатный?', 'Да. Все игры в каталоге бесплатны. Lustre Pro — это стиль и удобство, а не доступ к играм.'],
+  ['Как работает пробная неделя Pro?', 'Одна неделя на аккаунт и устройство, нужна подтверждённая почта. Через неделю Pro просто выключится, если не оформить подписку.'],
   ['Нужна ли регистрация?', 'Для входа — да: email и пароль, плюс можно войти через Google, GitHub, Steam, itch.io или Telegram. Один аккаунт работает на всех платформах.'],
   ['Как обновляется лаунчер?', 'Автоматически: при запуске он сам скачивает новую версию и перезапускается. Ручные действия не нужны.'],
   ['Что такое плоды изгнания?', 'Внутренняя валюта Lustre: за неё берут рамки, темы, аватары и баннеры в магазине. Начисляется за активность, а с подпиской возвращается ещё и ежемесячной выплатой.'],
@@ -429,101 +456,134 @@ const PLAT_ROWS: [string, boolean, boolean, boolean][] = [
 ];
 
 export default function AboutPage() {
-  const [data, setData] = useState<{
-    slides: AboutSlide[]; grid: AboutCard[]; marquee: AboutCard[];
-    total: number; adultCount: number;
-  } | null>(null);
+  const [data, setData] = useState<AboutData | null>(null);
 
   useEffect(() => {
     let alive = true;
     loadLive()
       .then((live) => { if (alive) setData(live); })
-      .catch(() => {
-        if (alive) setData({
-          slides: [...FALLBACK_SLIDES_CLEAN, ...FALLBACK_SLIDES_ADULT],
-          grid: FALLBACK_GRID,
-          marquee: FALLBACK_MARQUEE,
-          total: 262,
-          adultCount: 128,
-        });
-      });
+      .catch(() => { if (alive) setData(FALLBACK_DATA); });
     return () => { alive = false; };
   }, []);
 
   useReveal(data);
 
-  const stats = data
-    ? [
-        { to: data.total || 262, label: 'игр в каталоге' },
-        { to: data.adultCount || 128, label: 'игр 18+' },
-        { to: 3, label: 'платформы' },
-      ]
-    : null;
+  const stats = [
+    { to: data?.total || 0, label: 'игр в каталоге' },
+    { to: data?.adultCount || 0, label: 'игр 18+' },
+    { to: 3, label: 'платформы' },
+    { to: 0, label: 'рублей за игры', fixed: true },
+  ];
 
   return (
     <div className="about-page bg-[#060309] min-h-screen w-full overflow-x-hidden">
       <div className="max-w-[1240px] mx-auto px-4 pb-10">
 
-        {/* ==================== HERO ==================== */}
+        {/* ==================== HERO: обещание слева, Pro справа ==================== */}
         <section className="hero rv">
           <div className="sweep" />
           <div className="hero-grid">
             <div className="hero-main">
-              <span className="kicker"><span className="dot" /> Lustre Launcher · Одно приложение</span>
+              <span className="kicker"><span className="dot" /> Игровой лаунчер · бесплатно</span>
               <h1>ТВОИ ИГРЫ.<br /><span className="grad-text">ТВОЁ ОБЩЕНИЕ. ТВОЙ СТИЛЬ.</span></h1>
               <p className="sub">
-                Лаунчер для игр с каталогом, библиотекой, чатом, голосовыми звонками и кастомизацией профиля.
-                Бесплатный доступ ко всем играм — деньги покупают статус, комфорт и стиль.
+                Каталог бесплатных игр, установка и обновление в одну кнопку, чат, звонки и профиль,
+                который хочется показывать.
               </p>
 
               <div className="cta-row">
-                <a className="btn solid big shine" href={DOWNLOAD_WINDOWS_URL}>
-                  <Icon id="i-download" cls="sm" /> Скачать десктоп
+                <a className="btn solid big shine" href={downloadWindowsUrl()}>
+                  <Icon id="i-download" cls="sm" /> Скачать для Windows
                 </a>
-                <a className="btn big" href={DOWNLOAD_ANDROID_URL}>
-                  <Icon id="i-phone" cls="sm" /> Скачать для Android
+                <a className="btn big" href={downloadAndroidUrl()}>
+                  <Icon id="i-phone" cls="sm" /> Android · APK
                 </a>
               </div>
 
               <div className="hero-chips">
-                <span className="hero-chip"><Icon id="i-monitor" cls="sm" /> 250+ игр в каталоге</span>
+                <span className="hero-chip"><Icon id="i-monitor" cls="sm" /> {data?.total ? `${nf(data.total)} игр в каталоге` : 'каталог игр'}</span>
                 <span className="hero-chip"><Icon id="i-chat" cls="sm" /> чат и звонки</span>
-                <span className="hero-chip"><Icon id="i-heart" cls="sm" /> кастомизация профиля</span>
-                <span className="hero-chip"><Icon id="i-bolt" cls="sm" /> автообновление</span>
+                <span className="hero-chip"><Icon id="i-globe" cls="sm" /> Windows · веб · Android</span>
               </div>
             </div>
 
-            <div className="hero-art" aria-hidden="true">
-              <figure className="art-card c1">
-                <img src={S + '1145350/91ac334a2c137d08968ccc0bc474a02579602100/header.jpg?t=1779901265'} alt="" loading="lazy" />
-                <figcaption className="cap">Hades II</figcaption>
-              </figure>
-              <figure className="art-card c2">
-                <img src={S + '1623730/6912f19c43a95ff5fe514eedd35e68bf12335459/header.jpg?t=1790336367'} alt="" loading="lazy" />
-                <figcaption className="cap">Palworld</figcaption>
-              </figure>
-              <figure className="art-card c3">
-                <img src={S + '3241660/1ea445e044a2d5b09cfa8291350b63ebed6e5741/header.jpg?t=1778158882'} alt="" loading="lazy" />
-                <figcaption className="cap">R.E.P.O.</figcaption>
-              </figure>
-            </div>
+            <aside className="pro-card" aria-label="Lustre Pro">
+              <span className="pro-shine" aria-hidden="true" />
+              <span className="pro-tag">★ LUSTRE PRO</span>
+              <p className="pro-big">7 дней бесплатно</p>
+              <p className="pro-sub">Градиент ника, анимированные рамки, Pro-оверлей в игре и облако на 2 ГБ сохранений.</p>
+              <ul>
+                <li><Icon id="i-check" cls="sm" /> для пробы нужна только почта</li>
+                <li><Icon id="i-check" cls="sm" /> дальше — от 83 ₽ в месяц</li>
+              </ul>
+              <Link className="btn gold big" to="/subscriptions">Попробовать Pro</Link>
+            </aside>
           </div>
         </section>
 
-        {/* ==================== СТАТИСТИКА ==================== */}
+        {/* ==================== LUSTRE PRO ==================== */}
+        <section id="pro" className="pro-block rv" aria-labelledby="pro-title">
+          <span className="pro-shine" aria-hidden="true" />
+          <div className="pro-head">
+            <div>
+              <span className="pro-kicker">Подписка</span>
+              <h2 id="pro-title">★ LUSTRE PRO</h2>
+              <p>Игры в Lustre бесплатны всегда. Pro — это стиль, удобство и больше возможностей для тех, кто играет каждый день.</p>
+            </div>
+            <span className="pro-trial">Первая неделя — бесплатно</span>
+          </div>
+
+          <div className="plans">
+            {PRO_PLANS.map((p) => (
+              <div className={`plan${p.id === 'quarter' ? ' hit' : ''}`} key={p.id}>
+                {p.hit && <span className="badge">{p.hit}</span>}
+                <span className="name">{p.title}</span>
+                <span className="price">{nf(p.price)} ₽{p.old && <s>{nf(p.old)} ₽</s>}</span>
+                <span className="note">{p.note}</span>
+                <Link className={`btn ${p.id === 'quarter' ? 'gold' : 'gold-ghost'}`} to="/subscriptions">Оформить</Link>
+              </div>
+            ))}
+          </div>
+
+          <ul className="perks">
+            {PRO_PERKS.map(([b, hint]) => (
+              <li key={b}>
+                <Icon id="i-check" cls="sm" />
+                <span><b>{b}</b><span className="hint">{hint}</span></span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="pro-foot">
+            <Link className="btn gold big" to="/subscriptions">★ 7 дней Pro бесплатно</Link>
+            <span>Отключить можно в любой момент. Pro не открывает игры — все игры и так бесплатны.</span>
+          </div>
+        </section>
+
+        {/* ==================== ЦИФРЫ ==================== */}
         <div className="stats">
-          {(stats || [{ to: 0, label: 'игр в каталоге' }, { to: 0, label: 'игр 18+' }, { to: 0, label: 'платформы' }]).map((s) => (
+          {stats.map((s) => (
             <div className="stat rv" key={s.label}>
-              <StatCounter to={s.to} />
+              {s.fixed ? <div className="num">{s.to}</div> : <StatCounter to={s.to} />}
               <div className="lbl">{s.label}</div>
             </div>
           ))}
         </div>
 
-        {/* ==================== НОВИНКИ (СЛАЙДЕР) ==================== */}
-        <div className="sec-title">Новинки по дате выхода</div>
-        {data && <NewSlider slides={data.slides} />}
-        {!data && <section className="slider"><div className="slides"><article className="slide on"><div className="content"><span className="s-kicker">Загрузка…</span></div></article></div></section>}
+        {/* ==================== ТОП НОВИНКИ ==================== */}
+        <h2 className="row-title"><span className="ico-wrap"><Icon id="i-spark" /></span>Топ новинки</h2>
+        {data
+          ? <NewSlider slides={data.slides} />
+          : <section className="slider"><div className="slides"><article className="slide on"><div className="content"><span className="s-kicker">Загрузка…</span></div></article></div></section>}
+
+        {/* ==================== РЯДЫ ИГР ==================== */}
+        {data && (
+          <>
+            <GameRow title="Новинки по дате выхода" icon="i-bolt" tone="var(--pink)" items={data.rowNew} allTo="/store?sort=date-new" />
+            <GameRow title="Недавно добавлены" icon="i-box" tone="var(--cyan2, #22d3ee)" items={data.rowAdded} allTo="/store?sort=added-new" />
+            <GameRow title="Новинки 18+" icon="i-heart" tone="#ff5c8a" items={data.rowAdult} allTo="/store?sort=date-new&kind=adult" />
+          </>
+        )}
 
         {/* ==================== ПОЧЕМУ LUSTRE ==================== */}
         <div className="sec-title">Почему Lustre</div>
@@ -535,56 +595,6 @@ export default function AboutPage() {
               <p>{f.p}</p>
             </div>
           ))}
-        </div>
-
-        {/* ==================== ЧТО ИГРАЮТ ==================== */}
-        <div className="sec-title">Что играют</div>
-        <div className="game-grid">
-          {(data?.grid || FALLBACK_GRID).map((c) => <TiltCard card={c} key={c.id} />)}
-        </div>
-
-        {/* ==================== КАТАЛОГ В ДВИЖЕНИИ ==================== */}
-        <div className="sec-title">Каталог в движении</div>
-        <div className="marquee rv" aria-hidden="true">
-          <div className="track">
-            {[...(data?.marquee || FALLBACK_MARQUEE), ...(data?.marquee || FALLBACK_MARQUEE)].map((c, i) => (
-              <Link className="mq-item" to={`/games/${c.id}`} title={c.title} key={`${c.id}-${i}`}>
-                <img src={c.img} alt="" loading="lazy" />
-              </Link>
-            ))}
-          </div>
-        </div>
-
-        {/* ==================== ЧТО ВНУТРИ ==================== */}
-        <div className="sec-title">Что внутри</div>
-        <div className="detail">
-          {DETAILS.map((d) => (
-            <div className="d-box rv" key={d.h}>
-              <h3><Icon id={d.icon} /> {d.h}</h3>
-              <ul>
-                {d.items.map(([b, hint]) => (
-                  <li key={b}>
-                    <Icon id="i-check" cls="sm" />
-                    <span><b>{b}</b> — <span className="hint">{hint}</span></span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-
-          <div className="d-box pro-box rv">
-            <span className="tag">Lustre Pro</span>
-            <h3><Icon id="i-coin" /> Подписка Pro</h3>
-            <ul>
-              {PRO_ITEMS.map(([b, hint]) => (
-                <li key={b}>
-                  <Icon id="i-check" cls="sm" />
-                  <span><b>{b}</b> — <span className="hint">{hint}</span></span>
-                </li>
-              ))}
-            </ul>
-            <p className="meta">От 183 ₽/мес · отмена в любой момент</p>
-          </div>
         </div>
 
         {/* ==================== ГДЕ ДОСТУПНО ==================== */}
@@ -625,7 +635,7 @@ export default function AboutPage() {
             <h3>Lustre для Windows</h3>
             <p>Полная версия лаунчера: каталог, загрузка и запуск игр, звонки, оверлей и вся кастомизация. Устанавливается один раз — дальше обновляется автоматически.</p>
             <span className="meta">Всегда актуальная версия · весит около 135 МБ</span>
-            <a className="btn solid shine" href={DOWNLOAD_WINDOWS_URL}>
+            <a className="btn solid shine" href={downloadWindowsUrl()}>
               <Icon id="i-download" cls="sm" /> Скачать лаунчер
             </a>
           </div>
@@ -634,7 +644,7 @@ export default function AboutPage() {
             <h3>Lustre для телефона</h3>
             <p>Пуши о сообщениях и звонках, подтверждение входа в аккаунт и доступ к чатам с кармана. Входи в аккаунт и следи за уведомлениями где угодно.</p>
             <span className="meta">Файл APK · при установке разрешите установку из этого источника</span>
-            <a className="btn solid shine" href={DOWNLOAD_ANDROID_URL}>
+            <a className="btn solid shine" href={downloadAndroidUrl()}>
               <Icon id="i-download" cls="sm" /> Скачать APK
             </a>
           </div>
@@ -654,10 +664,13 @@ export default function AboutPage() {
         {/* ==================== ФИНАЛЬНЫЙ CTA ==================== */}
         <section className="final rv">
           <h2>ХВАТИТ ЧИТАТЬ. <span className="grad-text">ПОРА ИГРАТЬ.</span></h2>
-          <p>Скачай лаунчер, войди в аккаунт и забери приветственный бонус — каталог уже открыт.</p>
-          <a className="btn solid big shine" href={DOWNLOAD_WINDOWS_URL}>
-            <Icon id="i-download" cls="sm" /> Скачать Lustre
-          </a>
+          <p>Скачай Lustre — и забери неделю Pro бесплатно.</p>
+          <div className="cta-row center">
+            <a className="btn solid big shine" href={downloadWindowsUrl()}>
+              <Icon id="i-download" cls="sm" /> Скачать Lustre
+            </a>
+            <Link className="btn gold big" to="/subscriptions">★ Попробовать Pro</Link>
+          </div>
         </section>
 
         {/* ==================== FOOTER ==================== */}

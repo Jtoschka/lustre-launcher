@@ -6,6 +6,8 @@ import { Check, ChevronDown } from 'lucide-react';
 export interface SelectOption {
   value: string | number;
   label: string;
+  /** Метка справа (например, «PRO» у вариантов для подписчиков) */
+  badge?: string;
 }
 
 interface SelectProps {
@@ -148,6 +150,9 @@ const Select = ({
                       }`}
                     >
                       <span className="truncate min-w-0">{o.label}</span>
+                      {o.badge && !active && (
+                        <span className="shrink-0 border border-amber-400/50 bg-amber-400/10 px-1.5 py-px text-[9px] tracking-[0.14em] text-amber-300">{o.badge}</span>
+                      )}
                       {active && <Check size={14} className="shrink-0" />}
                     </button>
                   );

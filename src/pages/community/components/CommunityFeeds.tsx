@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { htmlToText } from '../../../utils/safeHtml';
 import { IconExternalLink, IconPlayerPlay, IconTrash, IconX } from '@tabler/icons-react';
 import {
   deleteWorkshopItem, getBroadcasts, getScreenshotsFeed, getWorkshopFeed,
@@ -148,10 +149,19 @@ function WorkshopFeed({ onPublish }: { onPublish: (() => void) | null }) {
       <div className="space-y-3">
         {visible.map((i) => (
           <article key={i.ID} className="tl-panel flex gap-4 p-4">
-            {i.image_url && <img src={i.image_url} alt="" loading="lazy" className="w-36 aspect-video object-cover shrink-0 border border-[var(--line)]" />}
+            {i.image_url && (
+              <button type="button" onClick={() => navigate(`/community/workshop/${i.ID}`)} className="shrink-0">
+                <img src={i.image_url} alt="" loading="lazy" className="w-36 aspect-video object-cover border border-[var(--line)]" />
+              </button>
+            )}
             <div className="min-w-0 flex-1">
-              <h3 className="tl-head text-[11px] text-white break-words">{i.title}</h3>
-              {i.description && <p className="tl-term text-[15px] text-pearl/80 mt-1 whitespace-pre-wrap break-words line-clamp-4">{i.description}</p>}
+              <button type="button" onClick={() => navigate(`/community/workshop/${i.ID}`)} className="tl-head text-left text-[11px] text-white break-words hover:text-accent">
+                {i.title}{i.version && <span className="tl-term ml-2 text-[13px] tl-muted">v{i.version.replace(/^v/i, '')}</span>}
+              </button>
+              {i.description && <p className="tl-term text-[15px] text-pearl/80 mt-1 whitespace-pre-wrap break-words line-clamp-3">{htmlToText(i.description)}</p>}
+              {!!i.tags?.length && (
+                <div className="mt-1.5 flex flex-wrap gap-1">{i.tags.slice(0, 5).map((t) => <span key={t} className="tl-chip rare">#{t}</span>)}</div>
+              )}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 tl-term text-[14px] tl-muted">
                 <UserLink username={i.author?.username} displayName={i.author?.profile?.display_name} avatarUrl={i.author?.profile?.avatar_url} className="hover:text-white">{i.author?.profile?.display_name || i.author?.username || 'Игрок'}</UserLink>
                 <button type="button" onClick={() => navigate(`/community/${i.community_id}`)} className="text-accent hover:underline">{i.community?.name}</button>

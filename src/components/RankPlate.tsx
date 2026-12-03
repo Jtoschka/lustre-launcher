@@ -21,11 +21,13 @@ type RankPlateProps = {
   size?: keyof typeof SIZES;
   /** показывать номер уровня справа */
   showLevel?: boolean;
+  /** без декоративных вставок (штрихкод, полосы, символы) — для узких колонок */
+  compact?: boolean;
   className?: string;
 };
 
 /** Плашка звания профиля в цветах лаунчера; уголки — акцентный цвет темы. */
-export default function RankPlate({ level, size = 'md', showLevel = true, className = '' }: RankPlateProps) {
+export default function RankPlate({ level, size = 'md', showLevel = true, compact = false, className = '' }: RankPlateProps) {
   const era = eraForLevel(level);
   const t = era.tier;
   const look = lookFor(t);
@@ -72,9 +74,9 @@ export default function RankPlate({ level, size = 'md', showLevel = true, classN
         {look.stars > 0 && <span style={{ marginLeft: 6, letterSpacing: 1 }}>{'✦'.repeat(look.stars)}</span>}
       </span>
 
-      {look.symbols && <span className="tl-term flex items-center" style={{ paddingRight: s.pad, fontSize: s.lv, letterSpacing: 1 }}>×○×○</span>}
-      {look.barcode && <span style={{ width: s.h * 1.3, margin: `${Math.round(s.h * 0.22)}px ${s.pad}px ${Math.round(s.h * 0.22)}px 0`, ...barcode(ink) }} />}
-      {look.stripes && (
+      {!compact && look.symbols && <span className="tl-term flex items-center" style={{ paddingRight: s.pad, fontSize: s.lv, letterSpacing: 1 }}>×○×○</span>}
+      {!compact && look.barcode && <span style={{ width: s.h * 1.3, margin: `${Math.round(s.h * 0.22)}px ${s.pad}px ${Math.round(s.h * 0.22)}px 0`, ...barcode(ink) }} />}
+      {!compact && look.stripes && (
         <span
           style={{
             width: s.h * (t === 4 ? 1.4 : 2),

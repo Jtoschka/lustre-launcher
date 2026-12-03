@@ -1,9 +1,10 @@
-import type { ReactNode, RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import {
-  IconChevronLeft, IconHeadset, IconLoader2, IconSend,
+  IconCheck, IconChevronLeft, IconHeadset, IconLoader2, IconPencil, IconTrash, IconX,
 } from '@tabler/icons-react';
-import type { SupportTicket } from '../../../api/support';
-import { ticketStatusStyles, CATEGORY_LABEL, avatarOf } from '../ui';
+import { SupportComposer } from './SupportComposer';
+import type { SupportMessage, SupportTicket } from '../../../api/support';
+import { ticketStatusStyles, CATEGORY_LABEL, MessageAvatar } from '../ui';
 import { MessageContent } from './MessageContent';
 import UserLink from '../../../components/UserLink';
 
@@ -16,16 +17,124 @@ interface TicketChatProps {
   onBack: () => void;
   draft: string;
   onDraftChange: (v: string) => void;
-  onSend: () => void;
+  /** Отправка: метки вложений дописываются к тексту; true — отправлено */
+  onSend: (tokens: string[]) => Promise<boolean> | void;
   busy: boolean;
   onClose?: () => void;
   statusActions?: ReactNode;
   bottomRef: RefObject<HTMLDivElement | null>;
+  /** Поддержка правит свой ответ; true — сохранено */
+  onEditMessage?: (id: number, content: string) => Promise<boolean>;
+  /** Поддержка удаляет свой ответ */
+  onDeleteMessage?: (id: number) => void;
+}
+
+/** Хронология (created_at, id) — не полагаемся на порядок из ответа сервера. */
+function sortedMessages(list?: SupportMessage[]): SupportMessage[] {
+  return [...(list || [])].sort((a, b) => {
+    const t = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+    return t !== 0 ? t : a.id - b.id;
+  });
+}
+
+const HINT = 'Enter — отправить · Shift+Enter — новая строка · картинки до 5 МБ, файлы до 10 МБ';
+
+const fmtTime = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+function MessageRow({ m, isStaff, canManage, onEdit, onDelete }: {
+  m: SupportMessage;
+  isStaff: boolean;
+  canManage: boolean;
+  onEdit?: (id: number, content: string) => Promise<boolean>;
+  onDelete?: (id: number) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(m.content);
+  const [saving, setSaving] = useState(false);
+  const mine = isStaff ? m.is_staff : !m.is_staff;
+  const authorName = m.author?.profile?.display_name || m.author?.username || (m.is_staff ? 'Поддержка' : (isStaff ? 'Пользователь' : 'Вы'));
+
+  const startEdit = () => { setText(m.content); setEditing(true); };
+  const save = async () => {
+    const next = text.trim();
+    if (!onEdit || !next || saving) return;
+    if (next === m.content.trim()) { setEditing(false); return; }
+    setSaving(true);
+    const ok = await onEdit(m.id, next);
+    setSaving(false);
+    if (ok) setEditing(false);
+  };
+
+  return (
+    <div className={`group/msg flex gap-3 ${mine ? 'flex-row-reverse' : ''}`}>
+      {m.is_staff ? (
+        <MessageAvatar isStaff />
+      ) : (
+        <UserLink username={m.author?.username} hoverCard={false} className="shrink-0">
+          <MessageAvatar author={m.author} isStaff={false} />
+        </UserLink>
+      )}
+      <div className={`max-w-[75%] flex flex-col ${mine ? 'items-end text-right' : ''} ${editing ? 'w-[75%]' : ''}`}>
+        <div className="flex items-center gap-2 mb-1" style={{ flexDirection: mine ? 'row-reverse' : 'row' }}>
+          <span className={`tl-head text-[10px] font-bold uppercase tracking-[0.14em] ${m.is_staff ? 'text-violet' : 'text-[var(--muted)]'}`}>
+            {m.is_staff ? 'Поддержка' : <UserLink username={m.author?.username} displayName={m.author?.profile?.display_name} avatarUrl={m.author?.profile?.avatar_url} className="hover:text-white">{authorName}</UserLink>}
+          </span>
+          <span className="tl-term text-[14px] text-[var(--muted-2)]">
+            {fmtTime(m.created_at)}
+            {m.edited_at && <span title={`Изменено ${fmtTime(m.edited_at)}`}> · изменено</span>}
+          </span>
+          {canManage && !editing && (
+            <span className="flex items-center gap-1 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity">
+              <button type="button" onClick={startEdit} title="Изменить" aria-label="Изменить сообщение" className="p-1 text-[var(--muted)] hover:text-white">
+                <IconPencil size={13} />
+              </button>
+              <button type="button" onClick={() => onDelete?.(m.id)} title="Удалить" aria-label="Удалить сообщение" className="p-1 text-[var(--muted)] hover:text-red-400">
+                <IconTrash size={13} />
+              </button>
+            </span>
+          )}
+        </div>
+        {editing ? (
+          <div className="w-full text-left">
+            <textarea
+              autoFocus
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void save(); }
+                if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
+              }}
+              rows={Math.min(8, Math.max(2, text.split('\n').length))}
+              className="w-full tl-field resize-none"
+            />
+            <div className="flex items-center justify-end gap-2 mt-2">
+              <span className="tl-head text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted-2)] mr-auto">Enter — сохранить · Esc — отмена</span>
+              <button type="button" onClick={() => setEditing(false)} className="tl-btn ghost" disabled={saving}>
+                <IconX size={14} /> Отмена
+              </button>
+              <button type="button" onClick={() => void save()} className="tl-btn solid" disabled={saving || !text.trim()}>
+                {saving ? <IconLoader2 size={14} className="animate-spin" /> : <IconCheck size={14} />} Сохранить
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className={`tl-wrap px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap text-left border ${
+            m.is_staff
+              ? 'bg-[rgb(var(--violet-rgb)/.07)] border-[rgba(131,56,236,.4)] text-pearl/80'
+              : 'bg-[rgb(var(--accent-rgb)/.03)] border-[var(--line-2)] text-pearl/80'
+          }`}>
+            <MessageContent text={m.content} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export const TicketChat = ({
-  ticket, loading, isStaff, backLabel, onBack,
+  ticket, loading, isStaff, currentUserId, backLabel, onBack,
   draft, onDraftChange, onSend, busy, onClose, statusActions, bottomRef,
+  onEditMessage, onDeleteMessage,
 }: TicketChatProps) => (
   <div className="h-full flex flex-col max-w-3xl mx-auto p-8 text-left">
     <div className="shrink-0">
@@ -81,87 +190,51 @@ export const TicketChat = ({
     {!loading && ticket && (
       <>
         <div className="flex-1 overflow-y-auto custom-scrollbar my-5 space-y-3 pr-1">
-          {(ticket.messages || []).map((m) => {
-            const mine = isStaff ? m.is_staff : !m.is_staff;
-            const authorName = m.author?.profile?.display_name || m.author?.username || (m.is_staff ? 'Поддержка' : (isStaff ? 'Пользователь' : 'Вы'));
-            return (
-              <div key={m.id} className={`flex gap-3 ${mine ? 'flex-row-reverse' : ''}`}>
-                <UserLink username={m.is_staff ? undefined : m.author?.username} hoverCard={false} className="shrink-0">
-                  <img src={avatarOf(m.author)} alt="" className="w-8 h-8 object-cover shrink-0 border border-[var(--line)]" />
-                </UserLink>
-                <div className={`max-w-[75%] flex flex-col ${mine ? 'items-end text-right' : ''}`}>
-                  <div className="flex items-center gap-2 mb-1" style={{ flexDirection: mine ? 'row-reverse' : 'row' }}>
-                    <span className={`tl-head text-[10px] font-bold uppercase tracking-[0.14em] ${m.is_staff ? 'text-violet' : 'text-[var(--muted)]'}`}>
-                      {m.is_staff ? 'Поддержка' : <UserLink username={m.author?.username} displayName={m.author?.profile?.display_name} avatarUrl={m.author?.profile?.avatar_url} className="hover:text-white">{authorName}</UserLink>}
-                    </span>
-                    <span className="tl-term text-[14px] text-[var(--muted-2)]">
-                      {new Date(m.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                  <div className={`tl-wrap px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap text-left border ${
-                    m.is_staff
-                      ? 'bg-[rgb(var(--violet-rgb)/.07)] border-[rgba(131,56,236,.4)] text-pearl/80'
-                      : 'bg-[rgb(var(--accent-rgb)/.03)] border-[var(--line-2)] text-pearl/80'
-                  }`}>
-                    <MessageContent text={m.content} />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          {sortedMessages(ticket.messages).map((m) => (
+            <MessageRow
+              key={m.id}
+              m={m}
+              isStaff={isStaff}
+              canManage={!!onEditMessage && isStaff && m.is_staff && !!currentUserId && m.user_id === currentUserId}
+              onEdit={onEditMessage}
+              onDelete={onDeleteMessage}
+            />
+          ))}
           <div ref={bottomRef} />
         </div>
 
         <div className="shrink-0">
           {isStaff ? (
-            <>
-              <div className="flex gap-3">
-                <textarea
-                  value={draft}
-                  onChange={(e) => onDraftChange(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}
-                  rows={2}
-                  placeholder="Ответить пользователю..."
-                  className="flex-1 tl-field resize-none"
-                />
-                <button
-                  onClick={onSend}
-                  disabled={busy || !draft.trim()}
-                  className="tl-btn solid"
-                >
-                  {busy ? <IconLoader2 size={18} className="animate-spin" /> : <IconSend size={18} />}
-                </button>
-              </div>
-              <p className="tl-head text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted-2)] mt-2">Enter — отправить · Shift+Enter — новая строка</p>
-            </>
+            <SupportComposer
+              key={ticket.id}
+              ticketId={ticket.id}
+              draft={draft}
+              onDraftChange={onDraftChange}
+              onSend={onSend}
+              busy={busy}
+              placeholder="Ответить пользователю... (Ctrl+V — вставить скриншот или файл)"
+              footer={<p className="tl-head text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted-2)] mt-2">{HINT}</p>}
+            />
           ) : ticket.status === 'closed' ? (
             <div className="tl-panel p-4 text-center">
               <span className="tl-chip warn">Обращение закрыто</span>
             </div>
           ) : (
-            <>
-              <div className="flex gap-3">
-                <textarea
-                  value={draft}
-                  onChange={(e) => onDraftChange(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}
-                  rows={2}
-                  placeholder="Написать в поддержку..."
-                  className="flex-1 tl-field resize-none"
-                />
-                <button
-                  onClick={onSend}
-                  disabled={busy || !draft.trim()}
-                  className="tl-btn solid"
-                >
-                  {busy ? <IconLoader2 size={18} className="animate-spin" /> : <IconSend size={18} />}
-                </button>
-              </div>
-              <div className="flex items-center justify-between gap-3 mt-2 flex-wrap">
-                <p className="tl-head text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted-2)]">Enter — отправить · Shift+Enter — новая строка</p>
-                <button onClick={onClose} className="tl-btn danger">Закрыть обращение</button>
-              </div>
-            </>
+            <SupportComposer
+              key={ticket.id}
+              ticketId={ticket.id}
+              draft={draft}
+              onDraftChange={onDraftChange}
+              onSend={onSend}
+              busy={busy}
+              placeholder="Написать в поддержку... (Ctrl+V — вставить скриншот или файл)"
+              footer={(
+                <div className="flex items-center justify-between gap-3 mt-2 flex-wrap">
+                  <p className="tl-head text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted-2)]">{HINT}</p>
+                  <button onClick={onClose} className="tl-btn danger">Закрыть обращение</button>
+                </div>
+              )}
+            />
           )}
         </div>
       </>

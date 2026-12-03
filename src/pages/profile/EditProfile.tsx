@@ -1,20 +1,23 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../../api';
 import { useDialog } from '../../components/Dialogs';
 import { isCustomThemeId } from '../../components/profileThemes';
 import { getShop } from '../../api/shop';
 import type { ShopData } from '../../api/shop';
 import {
-  IconCheck, IconTrash, IconX
+  IconCheck, IconTrash
 } from '@tabler/icons-react';
 import { parseShowcases, parseTags } from './constants';
 import { PROFILE_IMAGE_ACCEPT, type EditProfileForm, type ImageKind } from './constants';
-import EditProfileTabs, { type Tab } from './components/EditProfileTabs';
+import LayoutBuilder from './components/LayoutBuilder';
+import EditProfileTabs, { TAB_INFO, type Tab } from './components/EditProfileTabs';
 import InputBlock from './components/InputBlock';
 import AvatarPickerSection from './components/AvatarPickerSection';
 import FramePickerSection from './components/FramePickerSection';
+import NickStyleSection from './components/NickStyleSection';
+import LayoutEditor from './components/LayoutEditor';
 import BannerPickerSection from './components/BannerPickerSection';
 import ThemePickerSection from './components/ThemePickerSection';
 import ShowcaseSection from './components/ShowcaseSection';
@@ -27,6 +30,7 @@ import { Loading } from '../../components/Loading';
 import ImageCropper from '../../components/image-cropper/ImageCropper';
 import { useProLimits } from '../../api/proLimits';
 import { useProfileImages } from './useProfileImages';
+import { useProUpgradeDialog } from '../../components/ProUpgradeDialog';
 
 const PANEL_HEAD = 'tl-head text-[11px] font-bold text-white mb-4';
 const PANEL_HEAD_STYLE = { textShadow: 'var(--glow-sm)' };
@@ -46,16 +50,32 @@ function buildForm(user: any): EditProfileForm {
     frame_id: p.frame_id || 'none',
     theme_id: p.theme_id || 'lustre',
     showcases: parseShowcases(p),
+    nick_style: p.nick_style || '',
+    profile_layout: p.profile_layout || '',
   };
 }
 
 export default function EditProfilePage() {
   const { user, updateProfile } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const dlg = useDialog();
-  const [activeTab, setActiveTab] = useState<Tab>('profile');
+  // ?tab=… — ссылки на нужную вкладку; ?tab=layout — кнопка «Конструктор» со своего профиля.
+  // Параметр берём из роутера: в лаунчере адрес живёт после «#» (HashRouter) и window.location.search пуст.
+  const urlTab = new URLSearchParams(location.search).get('tab') || '';
+  const [activeTab, setActiveTab] = useState<Tab>(() => {
+    const alias: Record<string, Tab> = { layout: 'page', showcases: 'page', theme: 'look', look: 'look', page: 'page', privacy: 'privacy', account: 'account' };
+    return alias[urlTab] || 'profile';
+  });
 
   const [formData, setFormData] = useState<EditProfileForm>(() => buildForm(user));
+  // конструктор страницы во весь экран; кнопка «Конструктор» со своего профиля открывает его сразу
+  const [builderOpen, setBuilderOpen] = useState(() => urlTab === 'layout');
+  // переход на ?tab=layout, когда настройки уже открыты (страница не монтируется заново)
+  useEffect(() => {
+    if (urlTab === 'layout') { setActiveTab('page'); setBuilderOpen(true); }
+  }, [urlTab, location.key]);
+  const closeBuilder = useCallback(() => setBuilderOpen(false), []);
   const initialForm = useMemo(() => buildForm(user), [user]);
   const dirty = useMemo(() => JSON.stringify(formData) !== JSON.stringify(initialForm), [formData, initialForm]);
   const [saved, setSaved] = useState(false);
@@ -121,12 +141,23 @@ export default function EditProfilePage() {
 
   // Аватар и баннер: кадрирование, загрузка, удаление старых файлов только после сохранения
   const limits = useProLimits();
+  const offerPro = useProUpgradeDialog();
+  const isStaff = ['admin', 'manager', 'moderator'].includes(user?.role || '');
+  // без Pro: файл больше лимита или GIF — предлагаем подписку (у Pro и персонала лимиты свои)
+  const needPro = useCallback((reason: 'size' | 'gif') => {
+    if (limits.is_pro || isStaff) return;
+    void offerPro(reason === 'gif'
+      ? { title: 'Анимированный профиль', message: 'GIF-аватар и GIF-баннер доступны с подпиской Lustre Pro.' }
+      : { title: 'Файл слишком большой', message: `Обычный аккаунт загружает аватар и баннер до ${limits.upload_mb} МБ, с подпиской Pro — до 25 МБ.` });
+  }, [limits.is_pro, limits.upload_mb, isStaff, offerPro]);
   const images = useProfileImages(
     user?.id ?? 0,
     { avatar_url: initialForm.avatar_url, banner_url: initialForm.banner_url },
     { avatar_url: formData.avatar_url, banner_url: formData.banner_url },
     setFormData,
     limits.upload_mb,
+    limits.is_pro || isStaff,
+    needPro,
   );
   // быстрый выбор файла по клику на превью справа
   const pickImage = (kind: ImageKind) => {
@@ -205,27 +236,19 @@ export default function EditProfilePage() {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[232px_minmax(0,1fr)_336px] gap-5 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)_320px] gap-5 items-start">
 
           <EditProfileTabs activeTab={activeTab} setActiveTab={setActiveTab} />
 
-          {/* ===== ЦЕНТР: вкладки как в шаблоне ===== */}
-          <div className="min-w-0 flex flex-col gap-[22px]">
+          {/* ===== ЦЕНТР: разделы выбранной вкладки ===== */}
+          <div className={`min-w-0 flex flex-col gap-[22px] ${activeTab === 'page' ? 'lg:col-span-2' : ''}`}>
+            <TabHeader tab={activeTab} />
+
             {activeTab === 'profile' && (
               <>
-                <AvatarPickerSection
-                  userId={user.id}
-                  formData={formData}
-                  setFormData={setFormData}
-                  avatarShopItems={avatarShopItems}
-                  images={images}
-                  uploadLimitMB={limits.upload_mb}
-                />
-
-                <div className="tl-panel p-[22px]">
-                  <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>ОСНОВНЫЕ ДАННЫЕ</h3>
+                <div id="sec-name" className="tl-panel scroll-mt-24 p-[22px]">
+                  <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>ИМЯ</h3>
                   <InputBlock label="Отображаемое имя" maxLength={32} value={formData.display_name} onChange={(v: string) => setFormData({ ...formData, display_name: v })} />
-
                   <div className="mt-4">
                     <label className={LABEL}>Никнейм</label>
                     <div className="tl-prefix">
@@ -233,15 +256,15 @@ export default function EditProfilePage() {
                       <input className="tl-field" value={user.username} readOnly />
                     </div>
                     <p className="tl-term text-[15px] text-[var(--muted-2)] mt-2">
-                      Только латиница, цифры и <b className="tl-muted">_</b>. Смена — в настройках аккаунта.
+                      Никнейм — адрес профиля, меняется во вкладке «Аккаунт».
                     </p>
                   </div>
                 </div>
 
-                <div className="tl-panel p-[22px]">
+                <div id="sec-bio" className="tl-panel scroll-mt-24 p-[22px]">
                   <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>О СЕБЕ</h3>
                   <label className={LABEL}>
-                    Биография
+                    Пара строк о себе
                     <span className={`ml-auto tl-term text-[14px] ${formData.bio.length >= 300 ? 'tl-pink' : 'text-[var(--muted-2)]'}`}>{formData.bio.length} / 300</span>
                   </label>
                   <textarea
@@ -250,60 +273,106 @@ export default function EditProfilePage() {
                     value={formData.bio}
                     onChange={e => setFormData({ ...formData, bio: e.target.value })}
                   />
-                  <p className="tl-term text-[15px] text-[var(--muted-2)] mt-2">Коротко и по делу — эту строку увидят все, кто откроет профиль.</p>
+                  <p className="tl-term text-[15px] text-[var(--muted-2)] mt-2">Видно всем, кто откроет профиль, — в блоке «О себе».</p>
                 </div>
 
-                <div className="tl-panel p-[22px]">
-                  <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>ТЕГИ И ИНТЕРЕСЫ</h3>
+                <div id="sec-titles" className="tl-panel scroll-mt-24 p-[22px]">
+                  <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>ТИТУЛЫ У НИКА</h3>
+                  <p className="tl-term -mt-1 mb-3 text-[15px] text-[var(--muted-2)]">Плашки под ником в шапке профиля: один свой и до четырёх из магазина.</p>
                   <TagsEditor
                     tags={formData.tags}
                     onChange={(tags) => setFormData({ ...formData, tags })}
                     shopTagItems={shopTagItems}
                   />
                 </div>
-
-                <ShowcaseSection formData={formData} setFormData={setFormData} />
               </>
             )}
 
-            {activeTab === 'account' && (
-              <AccountTab user={user} onNavigateTab={handleSettingsTab} />
+            {activeTab === 'look' && (
+              <>
+                <div id="sec-avatar" className="scroll-mt-24">
+                  <AvatarPickerSection
+                    userId={user.id}
+                    formData={formData}
+                    setFormData={setFormData}
+                    avatarShopItems={avatarShopItems}
+                    images={images}
+                    uploadLimitMB={limits.upload_mb}
+                  />
+                </div>
+                <div id="sec-frame" className="scroll-mt-24">
+                  <FramePickerSection
+                    userId={user.id}
+                    avatarUrl={formData.avatar_url || user?.profile?.avatar_url}
+                    formData={formData}
+                    setFormData={setFormData}
+                    isFrameLocked={isFrameLocked}
+                    imageFrameItems={imageFrameItems}
+                  />
+                </div>
+                <div id="sec-banner" className="scroll-mt-24">
+                  <BannerPickerSection
+                    userId={user.id}
+                    formData={formData}
+                    setFormData={setFormData}
+                    bannerShopItems={bannerShopItems}
+                    images={images}
+                    uploadLimitMB={limits.upload_mb}
+                  />
+                </div>
+                <div id="sec-nick" className="scroll-mt-24">
+                  <NickStyleSection displayName={formData.display_name} formData={formData} setFormData={setFormData} />
+                </div>
+                <div id="sec-theme" className="scroll-mt-24">
+                  <ThemePickerSection
+                    formData={formData}
+                    setFormData={setFormData}
+                    isThemeLocked={isThemeLocked}
+                    customProfileThemes={customProfileThemes}
+                  />
+                </div>
+              </>
+            )}
+
+            {activeTab === 'page' && (
+              <>
+                <div id="sec-showcases" className="scroll-mt-24">
+                  <ShowcaseSection formData={formData} setFormData={setFormData} />
+                </div>
+                <div id="sec-layout" className="scroll-mt-24">
+                  <LayoutEditor
+                    value={formData.profile_layout}
+                    onChange={(profile_layout) => setFormData((f) => ({ ...f, profile_layout }))}
+                    onOpenBuilder={() => setBuilderOpen(true)}
+                  />
+                </div>
+              </>
             )}
 
             {activeTab === 'privacy' && (
               <PrivacyTab />
             )}
 
-            {activeTab === 'theme' && (
+            {activeTab === 'account' && (
               <>
-                <BannerPickerSection
-                  userId={user.id}
-                  formData={formData}
-                  setFormData={setFormData}
-                  bannerShopItems={bannerShopItems}
-                  images={images}
-                  uploadLimitMB={limits.upload_mb}
-                />
-                <FramePickerSection
-                  userId={user.id}
-                  avatarUrl={user?.profile?.avatar_url}
-                  formData={formData}
-                  setFormData={setFormData}
-                  isFrameLocked={isFrameLocked}
-                  imageFrameItems={imageFrameItems}
-                />
-                <ThemePickerSection
-                  formData={formData}
-                  setFormData={setFormData}
-                  isThemeLocked={isThemeLocked}
-                  customProfileThemes={customProfileThemes}
-                />
+                <AccountTab user={user} onNavigateTab={handleSettingsTab} />
+                <div className="tl-panel tl-danger p-[22px]">
+                  <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>ОПАСНАЯ ЗОНА</h3>
+                  <p className="tl-term text-[15px] tl-muted leading-relaxed mb-4">
+                    Удаление аккаунта необратимо: исчезнут карточка, витрина, значки и вся история активности. Восстановить данные будет нельзя.
+                  </p>
+                  <button type="button" onClick={handleDeleteRequest} className="tl-btn danger">
+                    <IconTrash size={14} /> Удалить аккаунт
+                  </button>
+                </div>
               </>
             )}
           </div>
 
-          {/* ===== ПРАВАЯ КОЛОНКА ===== */}
-          <aside className="flex flex-col gap-5 min-w-0">
+          {/* ===== ПРАВАЯ КОЛОНКА: живое превью карточки ===== */}
+          {/* в конструкторе страницы превью карточки не нужно — холсту отдаём всю ширину */}
+          {activeTab !== 'page' && (
+          <aside className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-24">
             <ProfilePreviewCard
               profile={{ ...user.profile, ...formData }}
               onAvatarClick={() => pickImage('avatar')}
@@ -311,43 +380,49 @@ export default function EditProfilePage() {
               uploadingAvatar={images.uploading.avatar}
               uploadingBanner={images.uploading.banner}
             />
-
-            <div className="tl-panel p-[22px]">
-              <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>ДЕЙСТВИЯ</h3>
-              <div className={`tl-dirty ${dirty ? 'on' : ''}`}>
-                <span className="dot" /> Есть несохранённые изменения
-              </div>
-              <div className={`tl-saved ${saved ? 'on' : ''}`}>
-                <IconCheck size={12} /> Настройки сохранены
-              </div>
-              <div className="flex flex-col gap-2.5">
-                <button type="button" onClick={handleSave} disabled={saving || !dirty} className="tl-btn solid block disabled:opacity-50">
-                  <IconCheck size={14} /> {saving ? 'Сохраняем…' : 'Сохранить изменения'}
-                </button>
-                <div className="flex gap-2.5">
-                  <button type="button" onClick={() => navigate(-1)} className="tl-btn ghost block flex-1">
-                    <IconX size={14} /> Отмена
-                  </button>
-                  <button type="button" onClick={handleReset} className="tl-btn ghost block flex-1">
-                    Сброс
-                  </button>
-                </div>
-              </div>
-              <p className="tl-term text-[15px] text-[var(--muted-2)] mt-3">Изменения видны только вам до сохранения.</p>
-            </div>
-
-            <div className="tl-panel tl-danger p-[22px]">
-              <h3 className={PANEL_HEAD} style={PANEL_HEAD_STYLE}>ОПАСНАЯ ЗОНА</h3>
-              <p className="tl-term text-[15px] tl-muted leading-relaxed mb-4">
-                Удаление аккаунта необратимо: исчезнут карточка, витрина, значки и вся история активности. Восстановить данные будет нельзя.
-              </p>
-              <button type="button" onClick={handleDeleteRequest} className="tl-btn danger block">
-                <IconTrash size={14} /> Удалить аккаунт
-              </button>
-            </div>
+            <p className="tl-term px-1 text-[14px] text-[var(--muted-2)]">Так карточку видят другие. Нажмите на аватар или баннер, чтобы сменить их.</p>
           </aside>
+          )}
         </div>
       </div>
+
+      {/* ===== ПОЛОСА СОХРАНЕНИЯ: появляется, когда есть несохранённые изменения ===== */}
+      <div
+        className={`fixed inset-x-0 bottom-0 z-40 border-t border-[var(--line-2)] bg-[rgba(8,5,15,.94)] backdrop-blur-md transition-transform duration-200 ${dirty || saving || saved ? 'translate-y-0' : 'translate-y-full'}`}
+        role="region"
+        aria-label="Сохранение настроек профиля"
+      >
+        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-3 px-6 py-3">
+          {saved && !dirty ? (
+            <span className="tl-term flex items-center gap-2 text-[16px] text-[var(--green2)]"><IconCheck size={15} /> Настройки сохранены</span>
+          ) : (
+            <span className="tl-term flex items-center gap-2 text-[16px] text-pearl/85">
+              <span className="h-2 w-2 animate-pulse bg-[var(--pink)]" /> Есть несохранённые изменения — до сохранения их видите только вы
+            </span>
+          )}
+          <div className="ml-auto flex gap-2.5">
+            <button type="button" onClick={handleReset} disabled={!dirty || saving} className="tl-btn ghost disabled:opacity-40">
+              Отменить изменения
+            </button>
+            <button type="button" onClick={handleSave} disabled={saving || !dirty} className="tl-btn solid disabled:opacity-50">
+              <IconCheck size={14} /> {saving ? 'Сохраняем…' : 'Сохранить'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {builderOpen && (
+        <LayoutBuilder
+          value={formData.profile_layout}
+          onChange={(profile_layout) => setFormData((f) => ({ ...f, profile_layout }))}
+          profile={formData}
+          onClose={closeBuilder}
+          onSave={handleSave}
+          saving={saving}
+          dirty={dirty}
+          saved={saved}
+        />
+      )}
 
       {images.cropping && (
         <ImageCropper
@@ -356,6 +431,44 @@ export default function EditProfilePage() {
           onConfirm={images.confirmCrop}
           onClose={images.closeCropper}
         />
+      )}
+    </div>
+  );
+}
+
+/** Разделы вкладок — для быстрых переходов в заголовке */
+const TAB_SECTIONS: Partial<Record<Tab, { id: string; label: string }[]>> = {
+  profile: [{ id: 'sec-name', label: 'Имя' }, { id: 'sec-bio', label: 'О себе' }, { id: 'sec-titles', label: 'Титулы' }],
+  look: [
+    { id: 'sec-avatar', label: 'Аватар' }, { id: 'sec-frame', label: 'Рамка' }, { id: 'sec-banner', label: 'Баннер' },
+    { id: 'sec-nick', label: 'Ник' }, { id: 'sec-theme', label: 'Тема' },
+  ],
+  page: [{ id: 'sec-showcases', label: 'Витрины' }, { id: 'sec-layout', label: 'Раскладка блоков' }],
+};
+
+/** Заголовок вкладки: что в ней настраивается и переходы к разделам */
+function TabHeader({ tab }: { tab: Tab }) {
+  const info = TAB_INFO[tab];
+  const sections = TAB_SECTIONS[tab] || [];
+  return (
+    <div className="tl-panel p-[18px]">
+      <h2 className="tl-head flex items-center gap-2 text-[13px] font-bold uppercase tracking-[.14em] text-white" style={{ textShadow: 'var(--glow-sm)' }}>
+        <info.icon size={16} className="text-accent" /> {info.label}
+      </h2>
+      <p className="tl-term mt-1 text-[16px] tl-muted">{info.hint}</p>
+      {sections.length > 1 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {sections.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="tl-head border border-[var(--line)] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[.12em] text-[var(--muted)] transition-colors hover:border-[var(--line-2)] hover:text-white"
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );

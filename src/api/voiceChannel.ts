@@ -11,6 +11,10 @@ import { getCallState } from './call';
 import { getGroupCallState } from './groupCall';
 import { registerVoiceLeave } from './voiceBridge';
 import { getVoicePrefs, playMicSound } from './voicePrefs';
+import { channelAuthorName, type ChannelMessage } from './communityChannels';
+import type { CommunityRole } from './community';
+import { nativeNotify } from '../utils/nativeNotify';
+import { playNotifSound } from '../utils/notifyPrefs';
 
 export interface VoiceUser {
   id: number;
@@ -36,20 +40,23 @@ export interface VoiceMember {
 export interface VoiceChannelInfo {
   id: number;
   community_id: number;
-  kind: 'voice' | string;
+  /** text — лента сообщений, voice — голосовая комната со своим чатом */
+  kind: 'voice' | 'text' | string;
   name: string;
   position: number;
   user_limit: number;
+  topic?: string;
+  /** Писать могут только владелец и модераторы */
+  read_only?: boolean;
 }
 
-/** Сообщение текстового чата голосового канала */
-export interface VoiceChatMessage {
-  ID: number;
-  CreatedAt: string;
-  channel_id: number;
-  author_id: number;
-  content: string;
-  author?: { username?: string; profile?: { display_name?: string; avatar_url?: string } };
+/** Сообщение канала (текстового или чата голосового) */
+export type VoiceChatMessage = ChannelMessage;
+
+export interface ChannelUnread {
+  unread: number;
+  mentions: number;
+  lastReadId: number;
 }
 
 /** Входящее приглашение в голосовой канал */
@@ -70,6 +77,11 @@ export interface CommunityVoice {
   canJoin: boolean;
   livekit: boolean;
   loaded: boolean;
+  myRole: CommunityRole;
+  /** Непрочитанное по каналам (channel_id → счётчики) */
+  unread: Record<number, ChannelUnread>;
+  /** Забанен в сообществе: каналы недоступны */
+  banned?: boolean;
 }
 
 export type VoiceStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting';
@@ -130,13 +142,22 @@ let myId = 0;
 const watched = new Map<number, number>(); // community_id -> число наблюдателей
 
 function patchCommunity(id: number, fn: (c: CommunityVoice) => CommunityVoice) {
-  const cur = state.communities[id] ?? { channels: [], members: [], canManage: false, canJoin: false, livekit: false, loaded: false };
+  const cur = state.communities[id] ?? {
+    channels: [], members: [], canManage: false, canJoin: false, livekit: false, loaded: false, myRole: '', unread: {},
+  };
   setState({ communities: { ...state.communities, [id]: fn(cur) } });
 }
 
 export async function refreshChannels(communityId: number): Promise<void> {
   try {
-    const { data } = await api.get(`/communities/${communityId}/channels`);
+    const { data } = await api.get(`/communities/${communityId}/channels`, { params: { with_text: 1 } });
+    const unread: Record<number, ChannelUnread> = {};
+    for (const u of (data.unread || []) as { channel_id: number; unread: number; mentions: number; last_read_id: number }[]) {
+      // открытый сейчас канал читается на глазах
+      unread[u.channel_id] = u.channel_id === viewingChannel
+        ? { unread: 0, mentions: 0, lastReadId: u.last_read_id }
+        : { unread: u.unread, mentions: u.mentions, lastReadId: u.last_read_id };
+    }
     patchCommunity(communityId, () => ({
       channels: data.channels || [],
       members: data.voice_states || [],
@@ -144,9 +165,13 @@ export async function refreshChannels(communityId: number): Promise<void> {
       canJoin: !!data.can_join,
       livekit: !!data.livekit,
       loaded: true,
+      myRole: data.my_role || '',
+      unread,
+      banned: false,
     }));
-  } catch {
-    patchCommunity(communityId, (c) => ({ ...c, loaded: true }));
+  } catch (e: any) {
+    const banned = e?.response?.data?.code === 'community_banned';
+    patchCommunity(communityId, (c) => ({ ...c, loaded: true, banned, ...(banned ? { channels: [], canJoin: false, canManage: false } : {}) }));
   }
 }
 
@@ -162,6 +187,59 @@ export function watchCommunity(communityId: number): () => void {
     // оставаясь в канале сообщества, продолжаем получать его состояния
     if (state.communityId !== communityId) sendWS({ type: 'voice.unsubscribe', community_id: communityId });
   };
+}
+
+// ---------------- Непрочитанное ----------------
+
+/** Канал, открытый на экране: его сообщения сразу считаются прочитанными */
+let viewingChannel: number | null = null;
+
+export function setViewingChannel(channelId: number | null) {
+  viewingChannel = channelId;
+}
+
+function patchUnread(communityId: number, channelId: number, fn: (u: ChannelUnread) => ChannelUnread) {
+  if (!state.communities[communityId]) return;
+  patchCommunity(communityId, (c) => {
+    const cur = c.unread[channelId] ?? { unread: 0, mentions: 0, lastReadId: 0 };
+    return { ...c, unread: { ...c.unread, [channelId]: fn(cur) } };
+  });
+}
+
+/** Отметить канал прочитанным локально (на сервер — markChannelReadWS) */
+export function clearChannelUnread(communityId: number, channelId: number, lastReadId: number) {
+  patchUnread(communityId, channelId, (u) => ({ unread: 0, mentions: 0, lastReadId: Math.max(u.lastReadId, lastReadId) }));
+}
+
+/** Сумма непрочитанного в сообществе (для вкладки «Каналы») */
+export function communityUnreadTotal(communityId: number): { unread: number; mentions: number } {
+  const c = state.communities[communityId];
+  let unread = 0;
+  let mentions = 0;
+  if (c) for (const u of Object.values(c.unread)) { unread += u.unread; mentions += u.mentions; }
+  return { unread, mentions };
+}
+
+function onChannelMessage(d: { community_id: number; channel_id: number; message: ChannelMessage }) {
+  const m = d.message;
+  if (!m || m.author_id === myId || d.channel_id === viewingChannel) return;
+  patchUnread(d.community_id, d.channel_id, (u) => (m.ID > u.lastReadId ? { ...u, unread: Math.min(u.unread + 1, 99) } : u));
+}
+
+function onMention(d: { community_id: number; community_name: string; channel_id: number; channel_name: string; message: ChannelMessage }) {
+  if (d.channel_id === viewingChannel && document.hasFocus()) return;
+  patchUnread(d.community_id, d.channel_id, (u) => ({ ...u, mentions: u.mentions + 1 }));
+  const m = d.message;
+  const body = m?.content || (m?.attachment_kind ? 'Вложение' : '');
+  if (nativeNotify({
+    title: `${channelAuthorName(m)} · ${d.community_name} #${d.channel_name}`,
+    body,
+    tag: `mention-${m?.ID}`,
+    category: 'mentions',
+    kind: 'group',
+    icon: m?.author?.profile?.avatar_url,
+    payload: { type: 'community', id: d.community_id, channelId: d.channel_id },
+  })) playNotifSound();
 }
 
 function upsertMember(communityId: number, userId: number, m: VoiceMember | null) {
@@ -398,12 +476,12 @@ export function moderateVoice(targetUserId: number, action: 'mute' | 'unmute' | 
 
 // ---------------- Каналы: CRUD (владелец) ----------------
 
-export async function createVoiceChannel(communityId: number, name: string, userLimit = 0) {
-  await api.post(`/communities/${communityId}/channels`, { name, user_limit: userLimit });
+export async function createVoiceChannel(communityId: number, name: string, userLimit = 0, kind: 'voice' | 'text' = 'voice') {
+  await api.post(`/communities/${communityId}/channels`, { name, user_limit: userLimit, kind });
   await refreshChannels(communityId);
 }
 
-export async function updateVoiceChannel(channel: VoiceChannelInfo, patch: { name?: string; user_limit?: number; position?: number }) {
+export async function updateVoiceChannel(channel: VoiceChannelInfo, patch: { name?: string; user_limit?: number; position?: number; topic?: string; read_only?: boolean }) {
   await api.put(`/community-channels/${channel.id}`, patch);
   await refreshChannels(channel.community_id);
 }
@@ -446,6 +524,28 @@ export function initVoiceChannels(meId: number) {
       case 'voice.channels':
         refreshChannels(d.community_id);
         break;
+      case 'voice.chat':
+        onChannelMessage(d);
+        break;
+      case 'channel.read':
+        clearChannelUnread(d.community_id, d.channel_id, d.last_read_id || 0);
+        break;
+      case 'channel.mention':
+        onMention(d);
+        break;
+      case 'community.role':
+        // изменилась роль: права на каналы и модерацию пересчитывает сервер
+        if (d.user_id === myId && state.communities[d.community_id]) {
+          refreshChannels(d.community_id);
+          notice(d.role === 'moderator' ? 'Вас назначили модератором сообщества' : 'Вы больше не модератор сообщества');
+        }
+        break;
+      case 'community.kicked':
+        if (state.communities[d.community_id]) refreshChannels(d.community_id);
+        notice(d.banned
+          ? `Вас забанили в сообществе «${d.community_name}»${d.reason ? `: ${d.reason}` : ''}`
+          : `Вас исключили из сообщества «${d.community_name}»`);
+        break;
       case 'voice.joined':
         if (d.channel_id === state.channelId && d.server_mute && !state.serverMute) {
           setState({ serverMute: true });
@@ -464,7 +564,9 @@ export function initVoiceChannels(meId: number) {
           joinSeq++;
           void teardown(true);
           tone(false);
-          notice(d.reason === 'deleted' ? 'Канал удалён' : `Вас отключил ${d.by?.display_name || d.by?.username || 'модератор'}`);
+          notice(d.reason === 'deleted' ? 'Канал удалён'
+            : d.reason === 'left' ? 'Вы вышли из сообщества'
+            : `Вас отключил ${d.by?.display_name || d.by?.username || 'модератор'}`);
         }
         break;
       case 'voice.moved': {

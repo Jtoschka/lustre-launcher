@@ -1,6 +1,7 @@
 // Репак поставился без кряка (см. electron/crackCheck.cjs): в мастере установщика был выбор
 // «Crack version / Steam version», а тихая установка взяла вариант для Steam. Игра в таком виде
 // откроет магазин Steam. Предлагаем переустановить с мастером — установочные файлы лаунчер сохранил.
+import { noDirWizardText } from './wizardNoDir';
 
 type Dialogs = {
   confirm: (opts: { title?: string; message: string; confirmText?: string; cancelText?: string; danger?: boolean }) => Promise<boolean>;
@@ -23,9 +24,11 @@ export async function reinstallWithWizard(id: string, name: string, dlg: Dialogs
   await dlg.alert({
     title: 'Откроется установщик',
     message: `Установщик «${name}» запущен. В мастере выберите вариант с кряком (обычно «Crack version»). ` +
-      `Лаунчер рекомендует ставить игры в свою папку games${res?.suggestedDir ? ` — она уже подставлена в мастер: «${res.suggestedDir}»` : ''}. ` +
-      'Тогда лаунчер сам найдёт игру, а при удалении сотрёт её целиком. Не выбирайте папку Steam или Program Files. ' +
-      'После установки укажите exe игры на её странице.',
+      (res?.noDir
+        ? noDirWizardText(res.suggestedDir)
+        : `Лаунчер рекомендует ставить игры в свою папку games${res?.suggestedDir ? ` — она уже подставлена в мастер: «${res.suggestedDir}»` : ''}. ` +
+          'Тогда лаунчер сам найдёт игру, а при удалении сотрёт её целиком. Не выбирайте папку Steam или Program Files. ' +
+          'После установки укажите exe игры на её странице.'),
   });
   return true;
 }

@@ -20,8 +20,12 @@ export type ScanResult = {
   sha256: string;
   verdict: 'clean' | 'threat';
   threats: string[];
+  /** файлы, на которые сработал Защитник: путь относительно загрузки и SHA-256 файла */
+  files?: ScanDetectedFile[];
   engine: string;
 };
+
+export type ScanDetectedFile = { threat: string; path: string; sha256: string };
 
 /**
  * Все находки — «PUA:» (потенциально нежелательная программа): Защитник так отмечает упаковщики
@@ -40,19 +44,37 @@ export function isPuaOnly(threats: string[]): boolean {
 const LIKELY_FALSE_POSITIVES = [
   /^Trojan:Win32\/Kepavll!rfn$/i,
   /^Trojan:Win32\/Pomal!rfn$/i,
+  // HackTool — по классификации Microsoft инструмент взлома (кряк, кейген), а не вредонос
+  /^HackTool:Win32\/Crack!MTB$/i, // Forza Horizon 6 by Canek77, Undertale RUS
+  /^HackTool:Win32\/Keygen$/i, // Call of Duty: World at War [R.G. Mechanics]
 ];
 
-export const isLikelyFalsePositive = (threat: string) => LIKELY_FALSE_POSITIVES.some((re) => re.test(threat.trim()));
+/**
+ * Исключения для отдельных раздач: находка в целом может быть настоящей угрозой, но на этом
+ * источнике по отчётам в админке это файл кряка (у других игроков те же файлы чистые).
+ * Ключ — как sourceKeyFor(): btih:<hex> или url:<ссылка>.
+ */
+const SOURCE_FALSE_POSITIVES: Record<string, RegExp[]> = {
+  // Grand.Theft.Auto.V.Enhanced-InsaneRamZes: 1 отчёт с находкой, 3 — «чисто»
+  'btih:cdfa45d9d7ef7609e466ee5bc14052398be12538': [/^Trojan:Win32\/Posilod\.EB!cl$/i],
+};
+
+export const isLikelyFalsePositive = (threat: string, sourceKey?: string) => {
+  const t = threat.trim();
+  return LIKELY_FALSE_POSITIVES.some((re) => re.test(t)) ||
+    !!(sourceKey && SOURCE_FALSE_POSITIVES[sourceKey.toLowerCase()]?.some((re) => re.test(t)));
+};
 
 /**
  * Насколько строго показывать находки: 'pua' — только нежелательные программы,
  * 'likely-fp' — только известные ложные срабатывания на кряки (и PUA), null — настоящая угроза.
+ * sourceKey — источник (раздача), чтобы учесть исключения SOURCE_FALSE_POSITIVES.
  */
-export function softThreatKind(threats: string[]): 'pua' | 'likely-fp' | null {
+export function softThreatKind(threats: string[], sourceKey?: string): 'pua' | 'likely-fp' | null {
   const named = threats.filter((t) => !/^unknown$/i.test(t.trim()));
   if (named.length === 0) return null;
   if (named.every((t) => /^PUA:/i.test(t))) return 'pua';
-  if (named.every((t) => /^PUA:/i.test(t) || isLikelyFalsePositive(t))) return 'likely-fp';
+  if (named.every((t) => /^PUA:/i.test(t) || isLikelyFalsePositive(t, sourceKey))) return 'likely-fp';
   return null;
 }
 
@@ -93,6 +115,6 @@ export async function getScanSummary(gameId: number): Promise<ScanSourceSummary[
 
 export function reportScan(r: ScanResult): void {
   api.post(`/games/${r.gameId}/scan-report`, {
-    source_key: r.sourceKey, sha256: r.sha256, verdict: r.verdict, threats: r.threats, engine: r.engine,
+    source_key: r.sourceKey, sha256: r.sha256, verdict: r.verdict, threats: r.threats, files: r.files ?? [], engine: r.engine,
   }).catch(() => { /* не удалось — следующая проверка отправит заново */ });
 }

@@ -16,6 +16,7 @@ import {
   FX_LEVEL_OPTIONS, getFxLevel, setFxLevel, getUiSounds, setUiSounds,
   getUiVolume, setUiVolume, playUi, celebrate, type FxLevel,
 } from '../../../utils/uiFx';
+import { UI_FONT_OPTIONS, getUiFont, setUiFont, type UiFont } from '../../../utils/uiFont';
 
 const SCALE_PRESETS = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 
@@ -97,6 +98,9 @@ export default function InterfaceTab() {
   const [volume, setVolume] = useState(getUiVolume);
   const pickFx = (lvl: FxLevel) => { setFxLevelState(lvl); setFxLevel(lvl); };
   const fxSimple = !!settings.library?.simple_mode;
+  // Шрифт интерфейса — тоже локально для устройства (utils/uiFont)
+  const [uiFont, setUiFontState] = useState<UiFont>(getUiFont);
+  const pickFont = (f: UiFont) => { setUiFontState(f); setUiFont(f); };
 
   return (
     <div className="flex flex-col gap-5">
@@ -129,6 +133,28 @@ export default function InterfaceTab() {
         >
           Проверить салют
         </button>
+      </div>
+
+      <div className="tl-panel p-[22px]">
+        <h3 className="tl-head text-[11px] font-bold text-white mb-1" style={{ textShadow: 'var(--glow-sm)' }}>
+          ШРИФТ ИНТЕРФЕЙСА
+        </h3>
+        <p className="tl-term text-[15px] text-[var(--muted-2)] mb-4">
+          Пиксельный шрифт можно заменить на обычный, если мелкие подписи читать неудобно.
+        </p>
+        <div className="tl-presets">
+          {UI_FONT_OPTIONS.map(([id, label, desc]) => (
+            <button
+              key={id}
+              type="button"
+              className={`tl-preset ${uiFont === id ? 'on' : ''}`}
+              onClick={() => pickFont(id)}
+            >
+              <span className="pt"><span className="dot" />{label}</span>
+              <span className="pd">{desc}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="tl-panel p-[22px] flex flex-col gap-3">

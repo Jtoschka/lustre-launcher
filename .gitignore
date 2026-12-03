@@ -37,6 +37,7 @@ docs/TECHNICAL.md
 config.env
 vendor/*
 !vendor/README.md
+!vendor/vendor.lock.json
 
 # Сгенерированные тестовые страницы (абсолютные пути машины разработчика)
 scripts/dev/*.html
@@ -57,3 +58,6 @@ design/
 
 # Собственные версии правовых документов (локальная копия, см. legal-backup/README.md)
 legal-backup/
+
+# проверка синхронизации открытого кода
+.release-private-stash

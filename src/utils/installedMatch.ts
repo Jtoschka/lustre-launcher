@@ -3,7 +3,7 @@
 // писал «не установлена», хотя запись об установке была. Теперь сначала — точный id каталога,
 // который лаунчер сохраняет при установке; по названию — только для старых записей без него.
 
-type InstalledLike = { name?: string; catalogId?: number | string | null };
+type InstalledLike = { name?: string; catalogId?: number | string | null; installedAt?: number };
 
 const tokens = (s?: string | null) =>
   new Set(String(s || '').toLowerCase().split(/[^a-z0-9а-яё]+/).filter((t) => t.length >= 3));
@@ -12,7 +12,11 @@ const tokens = (s?: string | null) =>
 export function findInstalled<T extends InstalledLike>(gameId: number | string | null | undefined, title: string | null | undefined, list: T[]): T | null {
   const id = Number(gameId) || 0;
   if (id > 0) {
-    const exact = list.find((g) => Number(g.catalogId) === id);
+    // после обновления (новая версия ставится рядом со старой) — самая свежая установка
+    let exact: T | null = null;
+    for (const g of list) {
+      if (Number(g.catalogId) === id && (!exact || (g.installedAt || 0) > (exact.installedAt || 0))) exact = g;
+    }
     if (exact) return exact;
   }
   const want = [...tokens(title)];

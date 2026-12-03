@@ -3,41 +3,23 @@ import { useNavigate } from 'react-router-dom';
 import { Download as DownloadIcon } from 'lucide-react';
 import { useDialog } from '../../components/Dialogs';
 import { launchGameWithChecks } from '../../utils/launchResult';
-import { applyChosenCrack, askCrackMissing } from '../../utils/crackMissing';
-import CrackChoiceDialog, { type CrackOption } from '../../components/CrackChoiceDialog';
-import { nativeNotify } from '../../utils/nativeNotify';
 import type { Download, InstalledGame, InstallProgress } from './types';
 import DownloadsSection from './components/downloads/DownloadsSection';
-import PathPickerModal from './components/PathPickerModal';
-import ThreatInstallDialog from './components/ThreatInstallDialog';
-import { getAppPaths } from '../../utils/appPaths';
 import { formatSpeed } from './constants';
+import { useInstallFlow } from '../../context/InstallFlowContext';
+import { LIBRARY_CHANGED_EVENT } from '../../utils/libraryEvents';
+import { showUninstallResult } from '../../utils/uninstallResult';
 
 export default function DownloadsPage() {
   const navigate = useNavigate();
   const dlg = useDialog();
   const electron = (window as any).electron;
   const [downloads, setDownloads] = useState<Download[]>([]);
-  // окно «Защитник нашёл угрозу»: установка — только после чекбокса и ввода слова «Установить»
-  const [crackChoice, setCrackChoice] = useState<{ id: string; name: string; options: CrackOption[] } | null>(null);
-  const [threatPrompt, setThreatPrompt] = useState<{ name: string; threats: string[]; resolve: (go: boolean) => void } | null>(null);
+  // установка (папка, Защитник, кряк) — общая для лаунчера: её же запускает страница игры
+  // и автоустановка после загрузки (context/InstallFlowContext)
+  const flow = useInstallFlow();
   const [installed, setInstalled] = useState<InstalledGame[]>([]);
   const [installStates, setInstallStates] = useState<Record<string, { phase: string; percent: number; silent?: boolean; bytes?: number; queued?: boolean }>>({});
-  const [installErrors, setInstallErrors] = useState<Record<string, string>>({});
-  // Выбор пути: показывается при каждом действии, пока не отмечено
-  // «Не показывать снова» (вернуть можно в Настройки → Хранилище).
-  // Храним отложенную задачу и выполняем её после подтверждения.
-  const [pathPrompt, setPathPrompt] = useState<{ kind: 'download' | 'install'; run: () => void } | null>(null);
-
-  const withPathPrompt = async (kind: 'download' | 'install', run: () => void) => {
-    const paths = await getAppPaths();
-    const ask = kind === 'download' ? paths?.askDownloadDir : paths?.askInstallDir;
-    if (ask) {
-      setPathPrompt({ kind, run });
-      return;
-    }
-    run();
-  };
 
   const refreshInstalled = useCallback(() => {
     electron?.installedGames?.().then((list: InstalledGame[]) => {
@@ -93,46 +75,21 @@ export default function DownloadsPage() {
     setDownloads(prev => prev.filter(d => d.id !== id));
   };
 
-  const install = async (id: string) => {
-    await withPathPrompt('install', () => runInstall(id));
+  const install = (id: string) => {
+    const name = downloads.find((d) => d.id === id)?.gameTitle || 'Игра';
+    void flow?.install(id, name);
   };
-
-  const runInstall = async (id: string) => {
-    setInstallErrors(prev => ({ ...prev, [id]: '' }));
-    setInstallStates(prev => ({ ...prev, [id]: { phase: 'install', percent: -1 } }));
-    let res = await electron?.installGame?.(id);
-    // Защитник Windows нашёл угрозу — решает игрок (антивирусы ошибаются на репаках)
-    if (res?.threat) {
-      const name = downloads.find((d) => d.id === id)?.gameTitle || 'игра';
-      const go = await new Promise<boolean>((resolve) => setThreatPrompt({ name, threats: res.threats || [], resolve }));
-      setThreatPrompt(null);
-      if (go) {
-        setInstallStates(prev => ({ ...prev, [id]: { phase: 'install', percent: -1 } }));
-        res = await electron?.installGame?.(id, { skipScan: true });
-      }
-    }
-    // репак встал без кряка — предложить переустановку с мастером (установщик сохранён)
-    if (res?.crackApplied) {
-      nativeNotify({ title: `Кряк ${res.crackApplied} установлен`, body: 'Лаунчер нашёл кряк в раздаче и поставил его сам — игра запустится без Steam.', kind: 'game' });
-    }
-    if (res?.crackOptions?.length) {
-      const name = downloads.find((d) => d.id === id)?.gameTitle || 'Игра';
-      setCrackChoice({ id, name, options: res.crackOptions });
-    }
-    if (res?.crackMissing) {
-      const name = downloads.find((d) => d.id === id)?.gameTitle || 'Игра';
-      void askCrackMissing(id, name, dlg).then(() => refreshInstalled());
-    }
-    if (res?.error) {
-      setInstallErrors(prev => ({ ...prev, [id]: res.error }));
-      setInstallStates(prev => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-    }
-    refreshInstalled();
-  };
+  // установка закончилась (в том числе запущенная со страницы игры) — обновить список установленных
+  useEffect(() => {
+    window.addEventListener(LIBRARY_CHANGED_EVENT, refreshInstalled);
+    return () => window.removeEventListener(LIBRARY_CHANGED_EVENT, refreshInstalled);
+  }, [refreshInstalled]);
+  // запущенная установка до первых событий прогресса
+  const shownInstallStates = useMemo(() => {
+    const next = { ...installStates };
+    flow?.pending.forEach((id) => { if (!next[id]) next[id] = { phase: 'install', percent: -1 }; });
+    return next;
+  }, [installStates, flow?.pending]);
 
   const play = (id: string) => launchGameWithChecks(id, dlg);
   const reveal = (id: string) => electron?.revealGame?.(id);
@@ -145,11 +102,7 @@ export default function DownloadsPage() {
     });
     if (!ok) return;
     const res = await electron?.uninstallGame?.(g.id);
-    if (res?.keptFiles) {
-      await dlg.alert({ title: 'Игра убрана из библиотеки', message: `Игра была установлена своим установщиком, поэтому её файлы остались в ${res.path}. Удалите их её деинсталлятором или вручную.` });
-    } else if (res?.uninstallEntryLeft) {
-      await dlg.alert({ title: 'Игра удалена', message: 'Файлы игры удалены, но запись в «Установленных приложениях» Windows осталась: не хватило прав администратора. Её можно убрать в «Параметры → Приложения» или удалить игру ещё раз и разрешить запрос прав.' });
-    }
+    if (!(await showUninstallResult(res, dlg, g.id, electron))) return;
     setInstalled(prev => prev.filter(x => x.id !== g.id));
   };
 
@@ -205,8 +158,8 @@ export default function DownloadsPage() {
         <DownloadsSection
           downloads={downloads}
           installed={installed}
-          installStates={installStates}
-          installErrors={installErrors}
+          installStates={shownInstallStates}
+          installErrors={flow?.errors || {}}
           onPause={pause}
           onResume={resume}
           onRemove={remove}
@@ -218,38 +171,6 @@ export default function DownloadsPage() {
         />
       )}
 
-      <PathPickerModal
-        open={!!pathPrompt}
-        kind={pathPrompt?.kind || 'download'}
-        onClose={() => setPathPrompt(null)}
-        onConfirm={() => {
-          const p = pathPrompt;
-          setPathPrompt(null);
-          p?.run();
-        }}
-      />
-      {crackChoice && (
-        <CrackChoiceDialog
-          gameName={crackChoice.name}
-          options={crackChoice.options}
-          onClose={() => setCrackChoice(null)}
-          onPick={async (o) => {
-            const err = await applyChosenCrack(crackChoice.id, o.id);
-            if (err) return err;
-            nativeNotify({ title: `Кряк ${o.label} установлен`, body: crackChoice.name, kind: 'game' });
-            setCrackChoice(null);
-            refreshInstalled();
-          }}
-        />
-      )}
-      {threatPrompt && (
-        <ThreatInstallDialog
-          gameName={threatPrompt.name}
-          threats={threatPrompt.threats}
-          onCancel={() => threatPrompt.resolve(false)}
-          onConfirm={() => threatPrompt.resolve(true)}
-        />
-      )}
     </div>
   );
 }

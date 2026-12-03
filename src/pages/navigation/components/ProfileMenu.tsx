@@ -5,7 +5,8 @@ import { DropMenu } from './DropMenu';
 import { iconVariants } from './menuMotion';
 import Tooltip from '../../../components/Tooltip';
 import AvatarFrame from '../../../components/AvatarFrame';
-import ProBadge, { PRO_NICK_CLASS } from '../../../components/ProBadge';
+import ProBadge from '../../../components/ProBadge';
+import { proNick } from '../../../utils/proNick';
 import { levelProgress } from '../../profile/constants';
 
 interface ProfileMenuProps {
@@ -61,7 +62,7 @@ export const ProfileMenu = ({ isOpen, onToggle, onClose, user, items }: ProfileM
           />
         )}
         <span className="tl-head text-[10px] tracking-wide flex items-center gap-1.5">
-          <span className={`max-sm:hidden ${isPro ? PRO_NICK_CLASS : 'text-pearl/80'}`}>{profileName}</span>
+          <span className={`max-sm:hidden ${proNick(profile, 'text-pearl/80').className}`} style={proNick(profile).style}>{profileName}</span>
           {isPro && <ProBadge />}
           <motion.span variants={iconVariants}>
             <ChevronDown size={10} className="text-pearl/60" />

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  IconBook, IconBooks, IconChevronRight, IconCircleFilled, IconDeviceGamepad, IconPackage,
+  IconBook, IconBooks, IconChevronRight, IconCircleFilled, IconPackage,
   IconPhoto, IconPlayerPlay, IconStar, IconTools,
 } from '@tabler/icons-react';
 import api from '../../api';
@@ -26,7 +26,6 @@ const REFRESH_MS = 60_000; // раз в минуту — чтобы статус
 
 /** Разделы профиля; без tab — раздела пока нет, пункт неактивен */
 const SECTIONS: { label: string; icon: ReactNode; tab?: string }[] = [
-  { label: 'Игры', icon: <IconDeviceGamepad size={16} />, tab: 'games' },
   { label: 'Инвентарь', icon: <IconPackage size={16} />, tab: 'inventory' },
   { label: 'Скриншоты', icon: <IconPhoto size={16} /> },
   { label: 'Видео', icon: <IconPlayerPlay size={16} /> },

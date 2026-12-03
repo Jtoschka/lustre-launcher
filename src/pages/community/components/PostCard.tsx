@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 import { IconChevronRight, IconMessage2, IconTrash } from '@tabler/icons-react';
-import ProBadge, { PRO_NICK_CLASS } from '../../../components/ProBadge';
+import ProBadge from '../../../components/ProBadge';
+import { proNick } from '../../../utils/proNick';
 import UserLink from '../../../components/UserLink';
 import type { CommunityPost } from '../../../api/community';
 import VerifiedBadge from '../../../components/VerifiedBadge';
@@ -18,6 +19,7 @@ type PostCardProps = {
 export default function PostCard({ post, canDelete, onDelete, onOpen, commentsCount }: PostCardProps) {
   const author = post.author;
   const pro = Boolean(author?.profile?.is_pro);
+  const nick = proNick(author?.profile, 'text-[var(--muted)] hover:text-white');
   const name = author?.profile?.display_name || author?.username || 'Аноним';
   const avatar = author?.profile?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${post.author_id}`;
   const date = post.CreatedAt ? new Date(post.CreatedAt).toLocaleDateString('ru-RU') : '';
@@ -37,7 +39,7 @@ export default function PostCard({ post, canDelete, onDelete, onOpen, commentsCo
         <div className="min-w-0 flex-1">
           <header className="flex items-center gap-3">
             {pro && <ProBadge />}
-            <UserLink username={author?.username} hoverCard={false} className={`tl-head text-[10px] font-bold uppercase ${pro ? PRO_NICK_CLASS : 'text-[var(--muted)] hover:text-white'}`}>{name}</UserLink>
+            <UserLink username={author?.username} hoverCard={false} className={`tl-head text-[10px] font-bold uppercase ${nick.className}`} style={nick.style}>{name}</UserLink>
             {author?.profile?.verified && <VerifiedBadge size={12} />}
             {date && <time className="tl-term text-[15px] text-[var(--muted-2)]">{date}</time>}
           </header>

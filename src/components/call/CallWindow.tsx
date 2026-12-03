@@ -266,7 +266,7 @@ export default function CallWindow(props: CallWindowProps) {
 function TileView({ t, big, onClick }: { t: Tile; big?: boolean; onClick?: () => void }) {
   const p = t.p;
   if (t.kind === 'stream' && p.screen) {
-    return <StreamTile label={p.me ? 'Ваш экран' : `Экран: ${p.name}`} get={p.screen} big={big} mutedAudio audioIdentity={p.me ? undefined : p.identity} onClick={onClick} />;
+    return <StreamTile label={p.me ? 'Ваш экран' : `Экран: ${p.name}`} get={p.screen} big={big} mutedAudio audioIdentity={p.me ? undefined : p.identity} self={p.me} onClick={onClick} />;
   }
   return (
     <PersonTile

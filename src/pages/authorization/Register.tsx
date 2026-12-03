@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Slot } from '../../utils/extSlots'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -14,6 +15,7 @@ import {
   type ConsentState,
 } from './ui'
 import api from '../../api'
+import { apiErrorMessage } from '../../api/errors'
 import { saveDeviceToken } from '../../api/deviceTokens'
 import { useAuth } from '../../context/AuthContext'
 import { useCooldown } from '../../utils/useCooldown'
@@ -62,7 +64,7 @@ export default function Register() {
       setStep('verify');
     } catch (err: any) {
       if (err.response?.status === 429 && err.response.data?.retry_after) cooldown.start(err.response.data.retry_after);
-      setError(err.response?.data?.error || 'Не удалось зарегистрироваться');
+      setError(apiErrorMessage(err, 'Не удалось зарегистрироваться'));
     } finally {
       setIsLoading(false);
     }
@@ -78,7 +80,7 @@ export default function Register() {
       authLogin(response.data.user, { identity: login, password });
       navigate('/library');
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Неверный код');
+      setError(apiErrorMessage(err, 'Неверный код'));
     } finally {
       setIsLoading(false);
     }
@@ -91,7 +93,7 @@ export default function Register() {
       setMessage(response.data.message || 'Код отправлен повторно');
     } catch (err: any) {
       if (err.response?.status === 429 && err.response.data?.retry_after) cooldown.start(err.response.data.retry_after);
-      setError(err.response?.data?.error || 'Не удалось отправить код');
+      setError(apiErrorMessage(err, 'Не удалось отправить код'));
     }
   }
 
@@ -189,6 +191,7 @@ export default function Register() {
           />
           <p className="mt-1 text-[11px] text-pearl/70">Латинские буквы, цифры и символы (минимум 8)</p>
         </div>
+        <Slot name="register-form" />
         {error && <p className="text-xs text-[#f87171]">{error}</p>}
         <ConsentCheckboxes value={consent} onChange={setConsent} idPrefix="register" nudge={consentNudge} />
         <PrimaryButton disabled={isLoading || cooldown.active}>

@@ -3,16 +3,18 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { IconArrowLeft, IconLoader2, IconMessage2, IconSend, IconTrash } from '@tabler/icons-react';
 import { LogIn } from 'lucide-react';
 import {
-  addPostComment, deletePostComment, getCommunityPost, getPostComments,
+  addPostComment, deletePostComment, getCommunityPost, getPostComments, joinCommunity,
   type Community, type CommunityCreator, type CommunityPost, type CommunityPostComment,
 } from '../../api/community';
-import ProBadge, { PRO_NICK_CLASS } from '../../components/ProBadge';
+import ProBadge from '../../components/ProBadge';
+import { proNick } from '../../utils/proNick';
 import CharCounter from '../../components/CharCounter';
 import { useDialog } from '../../components/Dialogs';
 import { useAuth } from '../../context/AuthContext';
 import { canModerate } from '../../utils/roles';
 import VerifiedBadge from '../../components/VerifiedBadge';
 import UserLink from '../../components/UserLink';
+import JoinPrompt from './components/JoinPrompt';
 
 const REPLY_MAX = 2000;
 const avatarOf = (author: CommunityCreator | undefined, fallbackId: number) =>
@@ -22,10 +24,11 @@ const nameOf = (author: CommunityCreator | undefined) => author?.profile?.displa
 /** Ник автора (градиентом у Pro) с плашкой Pro */
 function AuthorName({ author, className = '' }: { author?: CommunityCreator; className?: string }) {
   const pro = Boolean(author?.profile?.is_pro);
+  const nick = proNick(author?.profile);
   return (
     <>
       {pro && <ProBadge />}
-      <UserLink username={author?.username} displayName={author?.profile?.display_name} avatarUrl={author?.profile?.avatar_url} className={`${className} ${pro ? PRO_NICK_CLASS : ''}`}>{nameOf(author)}</UserLink>
+      <UserLink username={author?.username} displayName={author?.profile?.display_name} avatarUrl={author?.profile?.avatar_url} className={`${className} ${nick.className}`} style={nick.style}>{nameOf(author)}</UserLink>
       {author?.profile?.verified && <VerifiedBadge size={12} />}
     </>
   );
@@ -105,6 +108,9 @@ export default function CommunityPostPage() {
   const [community, setCommunity] = useState<Community | null>(null);
   const [replies, setReplies] = useState<CommunityPostComment[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading');
+  // отвечать могут только участники сообщества
+  const [isMember, setIsMember] = useState(false);
+  const [joinBusy, setJoinBusy] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -114,6 +120,7 @@ export default function CommunityPostPage() {
         if (!alive) return;
         setPost(found.post);
         setCommunity(found.community);
+        setIsMember(found.is_member !== false);
         setReplies(list);
         setStatus('ready');
       })
@@ -205,7 +212,18 @@ export default function CommunityPostPage() {
       </div>
 
       <div className="tl-panel p-5">
-        {user ? (
+        {user && !isMember && community ? (
+          <JoinPrompt
+            text="Вступите в сообщество, чтобы отвечать в обсуждении"
+            busy={joinBusy}
+            onJoin={async () => {
+              setJoinBusy(true);
+              try { setIsMember((await joinCommunity(community.ID)).is_member); }
+              catch (err: any) { await dialog.alert({ title: 'Не удалось вступить', message: err?.response?.data?.error || 'Попробуйте ещё раз', danger: true }); }
+              finally { setJoinBusy(false); }
+            }}
+          />
+        ) : user ? (
           <ReplyBox onSend={sendReply} />
         ) : (
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">

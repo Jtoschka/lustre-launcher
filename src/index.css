@@ -1079,3 +1079,14 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .tl-marquee.run > span { animation: none; }
 }
+
+/* Окно лаунчера без фокуса (utils/windowIdle.ts): анимации на паузе, чтобы видимое за другой
+   программой окно не перерисовывалось каждый кадр и не отнимало у неё FPS */
+:root[data-app-idle] *,
+:root[data-app-idle] *::before,
+:root[data-app-idle] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Конструктор страницы профиля: блок без данных (компонент ничего не нарисовал) — заглушка вместо пустоты */
+.lb-cell:has(> .lb-content:empty) > .lb-empty { display: flex; }

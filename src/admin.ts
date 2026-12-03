@@ -15,6 +15,8 @@ export interface AdminModule {
   useBellCount?: () => number;
   /** Раздел колокольчика для персонала; count — значение useBellCount */
   BellSection?: FC<{ count: number; onClose: () => void }>;
+  /** Запуск закрытой части при старте приложения, до первого рендера (см. utils/extSlots.tsx) */
+  onAppStart?: () => void;
 }
 
 // Vite подставляет модуль, только если файл есть в проекте (пустой объект — если нет)

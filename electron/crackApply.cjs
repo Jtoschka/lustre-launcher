@@ -19,7 +19,8 @@ const BACKUP_DIR = '.lustre-original'
 const GROUPS = ['RUNE', 'FLT', 'CODEX', 'TENOKE', 'EMPRESS', 'SKIDROW', 'PLAZA', 'RELOADED', 'RAZOR1911', 'HOODLUM', 'CPY', 'DARKSiDERS', 'DOGE', 'ElAmigos', 'Goldberg', 'OnlineFix', '0xdeadc0de', 'P2P']
 const GROUP_RE = new RegExp(`(^|[^a-z0-9])(${GROUPS.join('|')})([^a-z0-9]|$)`, 'i')
 // папка кряка: «Crack», «Cracks», «RUNE», «Crack [FLT]», «Crack only», «Goldberg emu»…
-const CRACK_DIR_RE = new RegExp(`crack|^(${GROUPS.join('|')})$|steam.?emu|^fix$|^update.*crack`, 'i')
+// и фиксы: «Fix», «MiSideFix», «Fixes» (кряком она считается, только если внутри файлы кряка)
+const CRACK_DIR_RE = new RegExp(`crack|^(${GROUPS.join('|')})$|steam.?emu|fix(es)?$|^update.*crack`, 'i')
 const CRACK_ARCHIVE_RE = new RegExp(`(crack|${GROUPS.join('|')}).*\\.(rar|zip|7z)$`, 'i')
 // файлы кряка, по которым видно, что в папке именно кряк
 const PAYLOAD_RE = /^(steam_api(64)?\.dll|steam_emu\.ini|steam_api(64)?\.ini|steamclient(64)?\.dll|onlinefix(64)?\.(dll|ini)|cream_api\.ini|.*\.cdx|(rune|codex|flt|tenoke|empress)\.ini)$/i
@@ -218,4 +219,7 @@ async function apply(crack, gameDir, sevenZip) {
   }
 }
 
-module.exports = { findCracks, apply }
+/** Папка с таким именем — кряк или фикс из раздачи (её файлы игра не использует, пока их не скопировать) */
+const isCrackDirName = (name) => CRACK_DIR_RE.test(String(name || ''))
+
+module.exports = { findCracks, apply, isCrackDirName }

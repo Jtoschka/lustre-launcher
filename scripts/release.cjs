@@ -28,6 +28,9 @@
  *   scripts/deploy.local.json, как у deploy:web. RELEASE_SKIP_MIRROR=1 — не копировать.
  *
  * Требуется GH_TOKEN с правом записи в оба репозитория.
+ * RELEASE_PUBLIC_CI=1 — публичную версию не собирать, а взять из GitHub Actions открытого репозитория:
+ *   её собирает и подписывает SignPath .github/workflows/release-public.yml по тегу vX.Y.Z
+ *   (тег ставит scripts/public-sync.cjs --push). RELEASE_REQUIRE_SIGNED=1 — без подписи не публиковать.
  * RELEASE_SKIP_BUILD=1 — не собирать заново (взять готовые файлы из release/public и release/staff).
  * RELEASE_ONLY=public|staff — собрать и выложить только одну версию.
  * RELEASE_DRY=1 — только собрать и проверить файлы, ничего не публикуя (токен не нужен).
@@ -154,6 +157,43 @@ function build(flavor) {
   } finally {
     if (flavor === 'public') restorePrivate();
   }
+}
+
+// ---------- публичная версия из GitHub Actions (подписанная SignPath) ----------
+
+async function fetchPublicFromCI() {
+  const f = FLAVORS.public;
+  const target = PUBLIC_REPO;
+  const runs = await gh(target, 'GET', `/actions/workflows/release-public.yml/runs?per_page=30`);
+  const run = (runs?.workflow_runs || []).find((r) => r.head_branch === TAG && r.status === 'completed' && r.conclusion === 'success');
+  if (!run) fail(`в ${nameOf(target)} нет успешной сборки ${TAG} (Actions → Release (public, signed)): node scripts/public-sync.cjs --push и дождитесь подписи`);
+  const arts = await gh(target, 'GET', `/actions/runs/${run.id}/artifacts?per_page=100`);
+  const art = (arts?.artifacts || []).find((a) => a.name === `lustre-public-${VERSION}` && !a.expired);
+  if (!art) fail(`у сборки ${run.html_url} нет артефакта lustre-public-${VERSION}`);
+
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lustre-ci-'));
+  const zip = path.join(tmp, 'public.zip');
+  const hdr = path.join(tmp, 'auth.hdr');
+  fs.writeFileSync(hdr, `Authorization: Bearer ${TOKEN}\nAccept: application/vnd.github+json\n`, { mode: 0o600 });
+  try {
+    console.log(`> артефакт ${art.name} из ${run.html_url}`);
+    execFileSync('curl', ['-sSL', '--fail', '-H', `@${hdr}`, '-o', zip, art.archive_download_url], { stdio: 'inherit' });
+    fs.rmSync(f.outDir, { recursive: true, force: true });
+    fs.mkdirSync(f.outDir, { recursive: true });
+    execFileSync(require('7zip-bin').path7za, ['x', '-y', `-o${f.outDir}`, zip], { stdio: 'ignore' });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // подписан ли установщик: без подписи — предупреждение (или стоп при RELEASE_REQUIRE_SIGNED=1)
+  const exe = path.join(f.outDir, f.exe);
+  let status = '';
+  try {
+    status = execFileSync('powershell', ['-NoProfile', '-Command', `(Get-AuthenticodeSignature -LiteralPath '${exe.replace(/'/g, "''")}').Status`], { encoding: 'utf8' }).trim();
+  } catch { /* не Windows — проверить нечем */ }
+  if (status === 'Valid') console.log(`  ${f.exe}: подпись действительна`);
+  else if (process.env.RELEASE_REQUIRE_SIGNED === '1') fail(`${f.exe} не подписан (${status || 'проверка недоступна'})`);
+  else console.warn(`  внимание: ${f.exe} не подписан (${status || 'проверка недоступна'}) — SignPath ещё не подключён?`);
 }
 
 // ---------- GitHub ----------
@@ -380,9 +420,11 @@ async function publish(target, files, body, staleDrafts) {
   }
   if (!dry) for (const p of plan.values()) Object.assign(p, await preflight(p.target, notes));
 
+  const publicFromCI = process.env.RELEASE_PUBLIC_CI === '1' && flavors.includes('public');
+  if (publicFromCI && process.env.RELEASE_SKIP_BUILD !== '1') await fetchPublicFromCI();
   if (process.env.RELEASE_SKIP_BUILD !== '1') {
     run('node', ['scripts/check-api-url.cjs']);
-    for (const fl of flavors) build(fl);
+    for (const fl of flavors) if (!(publicFromCI && fl === 'public')) build(fl);
   }
 
   if (dry) {

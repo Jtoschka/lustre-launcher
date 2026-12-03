@@ -1,4 +1,5 @@
 import type { SupportMessage, TicketStatus } from '../../api/support';
+import { IconHeadset } from '@tabler/icons-react';
 import UserLink from '../../components/UserLink';
 
 export const STATUS_META: Record<TicketStatus, { label: string; color: string; bg: string; border: string }> = {
@@ -38,11 +39,22 @@ export const StatusChip = ({ status }: { status: TicketStatus }) => {
 export const avatarOf = (u?: { username?: string; profile?: { avatar_url?: string } }) =>
   u?.profile?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${u?.username || 'User'}`;
 
+/** Аватар в переписке: у ответов поддержки вместо фото сотрудника — значок поддержки */
+export const MessageAvatar = ({ author, isStaff }: { author?: { username?: string; profile?: { avatar_url?: string } }; isStaff: boolean }) => (
+  isStaff ? (
+    <span className="flex w-8 h-8 shrink-0 items-center justify-center border border-[rgba(131,56,236,.5)] bg-[rgb(var(--violet-rgb)/.14)] text-violet" title="Поддержка">
+      <IconHeadset size={17} />
+    </span>
+  ) : (
+    <img src={avatarOf(author)} alt="" className="w-8 h-8 object-cover shrink-0 border border-[var(--line)] bg-black/40" />
+  )
+);
+
 export const TicketThread = ({ messages }: { messages: SupportMessage[] }) => (
   <div className="space-y-3">
     {messages.map((m) => (
       <div key={m.id} className={`flex gap-3 ${m.is_staff ? '' : 'flex-row-reverse'}`}>
-        <img src={avatarOf(m.author)} alt="" className="w-8 h-8 object-cover shrink-0 border border-[var(--line)] bg-black/40" />
+        <MessageAvatar author={m.author} isStaff={m.is_staff} />
         <div className={`max-w-[75%] px-4 py-3 border ${m.is_staff ? 'bg-[rgb(var(--violet-rgb)/.07)] border-[rgba(131,56,236,.4)]' : 'bg-[rgb(var(--accent-rgb)/.03)] border-[var(--line-2)]'}`}>
           <div className={`flex items-center gap-2 mb-1 ${m.is_staff ? '' : 'justify-end'}`}>
             <UserLink username={m.is_staff ? undefined : m.author?.username} displayName={m.author?.profile?.display_name} avatarUrl={m.author?.profile?.avatar_url} className="tl-head text-[10px] font-bold uppercase tracking-[0.14em] text-pearl/60 hover:text-white">

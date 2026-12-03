@@ -1,10 +1,11 @@
 import { Loader2 } from 'lucide-react';
 import SectionHeader from './SectionHeader';
 import EmptyBlock from './EmptyBlock';
+import LockedBlock from './LockedBlock';
 
 type ProfileGamesTabProps = {
   library: any[] | null;
-  /** владелец скрыл библиотеку — причина вместо «нет игр» */
+  /** библиотека не открылась (скрыта владельцем, ошибка) — причина вместо «нет игр» */
   hiddenReason?: string;
   onGameClick: (gameId: any) => void;
 };
@@ -14,8 +15,10 @@ export default function ProfileGamesTab({ library, hiddenReason, onGameClick }: 
     <div>
       {library === null ? (
         <div className="flex justify-center py-16"><Loader2 className="animate-spin text-accent" size={26} /></div>
+      ) : hiddenReason ? (
+        <LockedBlock text={hiddenReason} />
       ) : library.length === 0 ? (
-        <EmptyBlock text={hiddenReason || 'В библиотеке пока нет игр'} />
+        <EmptyBlock text="В библиотеке пока нет игр" />
       ) : (
         <>
           <SectionHeader title="Игры" count={library.length} />

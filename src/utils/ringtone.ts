@@ -8,6 +8,8 @@ let ctx: AudioContext | null = null;
 let burstStop: (() => void) | null = null;
 let loopTimer: ReturnType<typeof setTimeout> | null = null;
 let incomingAudio: HTMLAudioElement | null = null;
+// номер текущего сигнала: растёт при каждой остановке
+let ringGen = 0;
 
 function ensureCtx(): AudioContext | null {
   try {
@@ -89,6 +91,7 @@ export function startRingtone(kind: Kind) {
     if (!p.ringtone || p.dnd) return;
   }
   stopRingtone();
+  const gen = ringGen;
   if (kind === 'incoming') {
     try {
       if (!incomingAudio) {
@@ -99,7 +102,10 @@ export function startRingtone(kind: Kind) {
       incomingAudio.currentTime = 0;
       incomingAudio
         .play()
-        .catch(() => startSynth(kind)); // не удалось воспроизвести — синтез-фолбэк
+        // не удалось воспроизвести — синтез-фолбэк. Но не если звонок уже приняли или сбросили:
+        // pause() прерывает ещё не начавшийся play() ошибкой, и раньше вместо тишины включался
+        // синтезированный гудок, который уже никто не останавливал
+        .catch(() => { if (gen === ringGen) startSynth(kind); });
       return;
     } catch {
       /* fallthrough к синтезу */
@@ -122,6 +128,7 @@ function startSynth(kind: Kind) {
 }
 
 export function stopRingtone() {
+  ringGen++; // отложенные запуски от прежнего сигнала (фолбэк после play()) больше не действуют
   if (loopTimer) {
     clearTimeout(loopTimer);
     loopTimer = null;

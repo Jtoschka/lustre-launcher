@@ -5,6 +5,8 @@ import ImageUpload from '../../../components/ImageUpload';
 import AvatarFrame from '../../../components/AvatarFrame';
 import { AVATAR_FRAMES } from '../../../components/avatarFrames';
 import { useAuth } from '../../../context/AuthContext';
+import { useProUpgradeDialog } from '../../../components/ProUpgradeDialog';
+import { FRAME_RULES, frameFileError } from '../../../utils/frameCheck';
 import type { ShopItem } from '../../../api/shop';
 import type { EditProfileForm } from '../constants';
 
@@ -28,6 +30,15 @@ export default function FramePickerSection({
   const { user } = useAuth();
   const navigate = useNavigate();
   const isPro = user?.profile?.is_pro === true;
+  const offerPro = useProUpgradeDialog();
+  const proFrames = AVATAR_FRAMES.filter((f) => f.pro);
+  const pickProFrame = (id: string) => {
+    if (!isPro) {
+      void offerPro({ title: 'Рамки Lustre Pro', message: 'Анимированные рамки — эксклюзив подписки Lustre Pro: северное сияние, плазма, призма, глитч и другие.' });
+      return;
+    }
+    setFormData({ ...formData, frame_id: id, avatar_frame_url: '' });
+  };
   // Своя рамка — функция Lustre Pro (сервер проверяет то же); персонал — без ограничений
   const role = (user as any)?.role;
   const canUploadFrame = isPro || role === 'admin' || role === 'manager';
@@ -46,6 +57,9 @@ export default function FramePickerSection({
             onUpload={(url) => setFormData({ ...formData, avatar_frame_url: url })}
             onRemove={() => setFormData({ ...formData, avatar_frame_url: '' })}
             label="Загрузить рамку"
+            accept="image/png,image/gif"
+            validate={frameFileError}
+            hint={FRAME_RULES}
           />
         ) : (
           <div className="flex items-center gap-5 flex-wrap">
@@ -79,10 +93,37 @@ export default function FramePickerSection({
 
       <div className="tl-panel p-[22px]">
         <label className="tl-head text-[10px] font-bold uppercase tracking-[0.16em] tl-muted flex items-center gap-2 mb-3">
+          <IconCrown size={14} className="text-amber-300" /> Рамки Lustre Pro
+          {!isPro && <span className="ml-auto normal-case tracking-normal tl-term text-[13px] text-amber-300">с подпиской Pro</span>}
+        </label>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          {proFrames.map((frame) => {
+            const active = isPro && formData.frame_id === frame.id && !formData.avatar_frame_url;
+            return (
+              <button
+                key={frame.id}
+                type="button"
+                onClick={() => pickProFrame(frame.id)}
+                className={`flex items-center gap-3 p-3 border transition-all relative ${active ? 'border-accent bg-[rgb(var(--accent-rgb)/.06)]' : 'border-[var(--line)] hover:border-[var(--line-2)]'} ${isPro ? '' : 'opacity-80'}`}
+              >
+                <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
+                  <AvatarFrame avatarUrl={avatarUrl} frameId={frame.id} size="small" />
+                </div>
+                <span className={`tl-head text-[10px] font-bold uppercase tracking-[0.1em] ${active ? 'text-accent' : 'tl-muted'}`}>{frame.name}</span>
+                {active && <IconCheck size={15} className="text-accent ml-auto" />}
+                {!isPro && <IconCrown size={13} className="ml-auto text-amber-300" />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="tl-panel p-[22px]">
+        <label className="tl-head text-[10px] font-bold uppercase tracking-[0.16em] tl-muted flex items-center gap-2 mb-3">
           <IconPalette size={14} /> Купленные рамки
         </label>
         <div className="grid grid-cols-2 gap-4">
-          {AVATAR_FRAMES.filter((f) => ('pro' in f && f.pro ? isPro : f.id === 'none' || !isFrameLocked(f.id))).map((frame) => {
+          {AVATAR_FRAMES.filter((f) => !f.pro && (f.id === 'none' || !isFrameLocked(f.id))).map((frame) => {
             const active = formData.frame_id === frame.id && !formData.avatar_frame_url;
             return (
               <button

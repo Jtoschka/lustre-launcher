@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, Plus, Gamepad2, Loader2, ArrowLeft } from 'lucide-react';
 import api from '../../api';
+import { apiErrorMessage } from '../../api/errors';
 import { secureStorage } from '../../api/secureStorage';
 import { allDeviceTokens, saveDeviceToken, removeDeviceTokenForAccount } from '../../api/deviceTokens';
 import { saveKnownAccount, removeKnownAccount } from '../../context/AuthContext';
@@ -144,7 +145,7 @@ export default function AccountPickerPage() {
       finish(pending.username, pending.password, res.data.user);
     } catch (err: any) {
       if (err.response?.status === 429 && err.response.data?.retry_after) cooldown.start(err.response.data.retry_after);
-      setCodeError(err.response?.data?.error || 'Неверный код');
+      setCodeError(apiErrorMessage(err, 'Неверный код'));
     } finally {
       setBusyCode(false);
     }
@@ -160,7 +161,7 @@ export default function AccountPickerPage() {
       if (res.data?.mail_failed) setCodeError(res.data.message || 'Не удалось отправить письмо');
     } catch (err: any) {
       if (err.response?.status === 429 && err.response.data?.retry_after) cooldown.start(err.response.data.retry_after);
-      setCodeError(err.response?.data?.error || 'Не удалось отправить код');
+      setCodeError(apiErrorMessage(err, 'Не удалось отправить код'));
     }
   };
 

@@ -7,6 +7,7 @@ interface UserLinkProps {
   username?: string;
   children: ReactNode;
   className?: string;
+  style?: React.CSSProperties;
   /** при наведении показать минипрофиль (по умолчанию — да) */
   hoverCard?: boolean;
   displayName?: string;
@@ -18,7 +19,7 @@ interface UserLinkProps {
  * голосовом чате и модерации были просто текстом. Клик не всплывает: внутри кликабельной
  * карточки (пост, обсуждение) открывается профиль, а не сама карточка.
  */
-export default function UserLink({ username, children, className = '', hoverCard = true, displayName, avatarUrl }: UserLinkProps) {
+export default function UserLink({ username, children, className = '', style, hoverCard = true, displayName, avatarUrl }: UserLinkProps) {
   const navigate = useNavigate();
   if (!username) return <>{children}</>;
 
@@ -36,6 +37,7 @@ export default function UserLink({ username, children, className = '', hoverCard
       onClick={open}
       onKeyDown={(e) => { if (e.key === 'Enter') open(e); }}
       className={`cursor-pointer underline-offset-2 hover:underline ${className}`}
+      style={style}
     >
       {children}
     </span>

@@ -39,6 +39,26 @@ export interface GameSource {
   url: string;
   size: string;
   sort_order: number;
+  /** описание источника от администратора */
+  description?: string;
+  extras?: GameSourceExtra[] | null;
+  /** откуда импортирован источник (страница трекера, раздача на ней) и версия — utils/sourceVersions.ts */
+  origin_url?: string;
+  origin_key?: string;
+  origin_title?: string;
+  origin_version?: string;
+  /** когда эта версия раздачи появилась в каталоге */
+  released_at?: string | null;
+}
+
+/** Дополнительный файл источника (русификатор, патч, DLC) */
+export interface GameSourceExtra {
+  /** как скачивать — как у источника (torrent, direct, mega…); пусто — открыть ссылку в браузере */
+  kind?: string;
+  title: string;
+  description: string;
+  url: string;
+  image_url: string;
 }
 
 export interface GameStoreLink {
@@ -46,6 +66,16 @@ export interface GameStoreLink {
   store: 'steam' | 'itch' | 'gamejolt' | string;
   url: string;
   sort_order: number;
+}
+
+/** Актуальная версия игры со страницы itch.io (бэкенд проверяет раз в несколько часов) */
+export interface GameItchSync {
+  url: string;
+  version: string;
+  version_file: string;
+  version_seen_at: string | null;
+  page_updated_at: string | null;
+  synced_at: string;
 }
 
 export interface Game {
@@ -68,6 +98,7 @@ export interface Game {
   store_links: GameStoreLink[];
   tags: Tag[];
   features: string;
+  itch_sync?: GameItchSync;
 }
 
 export interface TorrentFile {

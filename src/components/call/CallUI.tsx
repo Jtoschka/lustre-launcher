@@ -3,9 +3,9 @@
 // Используются окном звонка (CallWindow) и голосовыми каналами (VoiceRoomView).
 
 import { useSyncExternalStore, type ReactNode } from 'react';
-import { MicOff, HeadphoneOff, AudioLines, Loader2, Maximize2, Minimize2, PhoneOff, Volume2, VolumeX } from 'lucide-react';
+import { MicOff, HeadphoneOff, AudioLines, AlertTriangle, Loader2, Maximize2, Minimize2, PhoneOff, Volume2, VolumeX } from 'lucide-react';
 import { ConnectionBars, StreamVideo } from '../callStage';
-import { getScreenAudio, getScreenAudioVersion, setScreenAudioMuted, setScreenAudioVolume, subscribeScreenAudio, type CallQuality } from '../../api/livekitRoom';
+import { getScreenAudio, getScreenAudioVersion, getShareStats, setScreenAudioMuted, setScreenAudioVolume, subscribeScreenAudio, subscribeShareStats, type CallQuality } from '../../api/livekitRoom';
 
 export const fallbackAvatar = (seed: string | number) => `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`;
 
@@ -161,13 +161,39 @@ function StreamAudioControl({ identity, big }: { identity: string; big?: boolean
 }
 
 /** Плитка трансляции экрана: LIVE, громкость этой трансляции, масштаб колесом в большом виде. */
-export function StreamTile({ label, get, big, mutedAudio = true, audioIdentity, onClick, onContextMenu }: {
+/**
+ * Что реально уходит зрителям своей демонстрации: разрешение, кадры, битрейт.
+ * Когда качество режет сеть стримера — предупреждение, чтобы «480p» не списывали на лаунчер.
+ */
+function ShareStatsBadge() {
+  const s = useSyncExternalStore(subscribeShareStats, getShareStats);
+  if (!s || !s.width) return null;
+  const mbps = (s.kbps / 1000).toFixed(1);
+  const hint = s.limited
+    ? `Отдача вашего интернета не тянет полное качество${s.availKbps != null ? ` (доступно ≈ ${(s.availKbps / 1000).toFixed(1)} Мбит/с)` : ''}. `
+      + (s.step > 0 ? 'Разрешение снижено, чтобы картинка оставалась плавной; вернётся само, когда канал освободится.' : 'Кадры и чёткость могут проседать.')
+    : 'Качество, которое сейчас получают зрители';
+  return (
+    <span
+      title={hint}
+      onClick={(e) => e.stopPropagation()}
+      className={`absolute right-2 bottom-2 flex items-center gap-1.5 px-2 py-0.5 tl-term text-[13px] ${s.limited ? 'bg-amber-500/85 text-black' : 'bg-black/70 text-white/85'}`}
+    >
+      {s.limited && <AlertTriangle size={12} />}
+      {s.height}p · {s.fps} к/с · {mbps} Мбит/с
+    </span>
+  );
+}
+
+export function StreamTile({ label, get, big, mutedAudio = true, audioIdentity, self = false, onClick, onContextMenu }: {
   label: string;
   get: () => MediaStream | null;
   big?: boolean;
   mutedAudio?: boolean;
   /** identity транслирующего: у своей трансляции не задаётся, регулировать там нечего */
   audioIdentity?: string;
+  /** своя демонстрация: показываем, что реально уходит зрителям */
+  self?: boolean;
   onClick?: () => void;
   onContextMenu?: (x: number, y: number) => void;
 }) {
@@ -191,6 +217,7 @@ export function StreamTile({ label, get, big, mutedAudio = true, audioIdentity, 
       <span className="absolute left-2 top-2 tl-head text-[10px] px-1.5 py-0.5 bg-red-600 text-white tracking-[0.12em]">LIVE</span>
       <span className="absolute left-2 bottom-2 max-w-[60%] truncate px-2 py-0.5 bg-black/70 tl-term text-[14px] text-white">{label}</span>
       {audioIdentity && <StreamAudioControl identity={audioIdentity} big={big} />}
+      {self && <ShareStatsBadge />}
       <span className="absolute right-2 top-2 opacity-0 group-hover/t:opacity-100 text-white/80">{big ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</span>
     </div>
   );

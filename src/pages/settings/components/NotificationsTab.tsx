@@ -7,10 +7,12 @@ import {
   type NotifyCategory,
 } from '../../../utils/notifyPrefs';
 import SettingsToggle from './SettingsToggle';
+import TelegramBotSection from './TelegramBotSection';
 
 const CATEGORIES: { id: NotifyCategory; label: string }[] = [
   { id: 'messages', label: 'Личные сообщения' },
   { id: 'groups', label: 'Сообщения в группах' },
+  { id: 'mentions', label: 'Упоминания в каналах сообществ' },
   { id: 'friends', label: 'Заявки в друзья' },
   { id: 'friendGame', label: 'Друг запустил игру' },
   { id: 'calls', label: 'Входящие звонки' },
@@ -99,6 +101,8 @@ export default function NotificationsTab() {
           Без текста в уведомлении видно только отправителя — удобно, если экран видят другие.
         </p>
       </section>
+
+      <TelegramBotSection />
 
       <section className="tl-panel p-[22px]">
         <Head>ЗВУКИ</Head>

@@ -97,6 +97,10 @@ const WINGS_SVG = `<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='
 const pulsing = (id: string, name: string, background: string, character: string | null, glow: string, extra: Partial<AvatarFrameDef> = {}): AvatarFrameDef =>
   ({ id, name, class: 'animate-pulse', style: { background }, character, glow, ...extra });
 
+/** Анимированная рамка Lustre Pro: фон задаётся переменной --pf-bg, движение — классом .pf-* */
+const animated = (id: string, name: string, cls: string, background: string, glow: string): AvatarFrameDef =>
+  ({ id, name, class: cls, style: { '--pf-bg': background, background } as CSSProperties, character: null, glow, pro: true });
+
 /** Рамка-орнамент: тёмная подложка и SVG-узор поверх аватара */
 const ornament = (id: string, name: string, background: string, glow: string, svg: string): AvatarFrameDef =>
   ({ id, name, class: '', style: { background }, character: null, glow, svg });
@@ -127,4 +131,21 @@ export const AVATAR_FRAMES: AvatarFrameDef[] = [
   // выдаётся подписчикам Lustre Pro без своей рамки
   pulsing('pro', 'Lustre Pro', 'conic-gradient(from 0deg, #facc15, #FF006E, #8338EC, #22d3ee, #facc15)', null,
     'shadow-[0_0_30px_rgba(250,204,21,0.55)]', { pro: true }),
+
+  // Анимированные рамки Lustre Pro на выбор (анимации — .pf-* в fx.css; сервер: controllers/pro_style.go)
+  animated('pro-aurora', 'Северное сияние', 'pf-spin', 'conic-gradient(from 0deg, #22d3ee, #a855f7, #22c55e, #22d3ee)',
+    'shadow-[0_0_28px_rgba(34,211,238,0.55)]'),
+  animated('pro-plasma', 'Плазма', 'pf-spin pf-fast', 'conic-gradient(from 0deg, #ff006e, #ffbe0b, #ff006e, #8338ec, #ff006e)',
+    'shadow-[0_0_30px_rgba(255,0,110,0.55)]'),
+  animated('pro-prism', 'Призма', 'pf-hue', 'linear-gradient(135deg, #ff006e, #ffbe0b, #3a86ff, #8338ec)',
+    'shadow-[0_0_26px_rgba(131,56,236,0.55)]'),
+  animated('pro-ember', 'Тлеющие угли', 'pf-flicker', 'radial-gradient(circle at 50% 120%, #ffbe0b, #ff4d00 45%, #3a0a00)',
+    'shadow-[0_0_28px_rgba(255,77,0,0.6)]'),
+  animated('pro-glitch', 'Глитч', 'pf-glitch', 'linear-gradient(90deg, #00f5d4, #ff006e 50%, #00f5d4)',
+    'shadow-[0_0_24px_rgba(0,245,212,0.5)]'),
+  animated('pro-goldflow', 'Золотой поток', 'pf-flow', 'linear-gradient(90deg, #854d0e, #facc15, #fef08a, #facc15, #854d0e)',
+    'shadow-[0_0_30px_rgba(250,204,21,0.6)]'),
 ];
+
+/** Рамки, доступные только с Pro */
+export const PRO_FRAME_IDS = new Set(AVATAR_FRAMES.filter((f) => f.pro).map((f) => f.id));

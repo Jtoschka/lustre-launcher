@@ -28,6 +28,8 @@ export interface Msg {
   kind: string;
   call_status?: string;
   call_duration?: number;
+  /** Приглашение в игру (kind = game_invite): игра каталога */
+  game_id?: number | null;
   attachment_url?: string;
   attachment_name?: string;
   attachment_mime?: string;

@@ -1,6 +1,7 @@
 // Топы пользователей: уровень, время в играх, значки, отзывы (GET /users/top).
 // В рейтинг попадают только открытые профили; сервер пересчитывает списки раз в 10 минут.
 import api from './index';
+import { formatPlaytime } from '../utils/playtime';
 
 export type TopBoard = 'level' | 'playtime' | 'badges' | 'reviews';
 
@@ -37,8 +38,7 @@ export function formatTopValue(board: TopBoard, value: number): string {
       return `${level} ур.`;
     }
     case 'playtime': {
-      const h = value / 3_600_000;
-      return h >= 10 ? `${Math.round(h).toLocaleString('ru-RU')} ч` : `${h.toFixed(1)} ч`;
+      return formatPlaytime(value);
     }
     case 'badges':
       return `${value} ${plural(value, 'значок', 'значка', 'значков')}`;

@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Languages, Loader2, RotateCcw, X } from 'lucide-react';
+import { KeyRound, Languages, Loader2, RotateCcw, X } from 'lucide-react';
 import { useDialog } from '../../../components/Dialogs';
 
 // Автоперевод установленной игры на русский: офлайн-модель Bergamot в главном процессе
-// (electron/translator). Поддерживаются Ren'Py и RPG Maker MV/MZ.
+// (electron/translator). Ren'Py, RPG Maker MV/MZ, Godot, Unity, Unreal.
+// Зашифрованные паки Unreal читаются по AES-ключу: из каталога (serverKey) или введённому здесь.
+
+interface Encryption {
+  encrypted: number;
+  total: number;
+  keyState: 'none' | 'ok' | 'bad';
+  keySource: 'manual' | 'server' | null;
+}
 
 interface Status {
   supported: boolean;
@@ -14,6 +22,7 @@ interface Status {
   runtime?: boolean;
   backend?: string;
   blocked?: string | null;
+  encryption?: Encryption | null;
 }
 
 interface Stats {
@@ -50,8 +59,11 @@ const formatDuration = (ms: number) => (ms < 60000 ? `${Math.max(1, Math.round(m
 
 import { reportDownload } from '../../../api/downloadStats';
 
-/** gameId — id игры в каталоге: готовый перевод засчитывается в значок «Полиглот» */
-export default function GameTranslatePanel({ installedId, gameId }: { installedId: string; gameId?: number }) {
+/**
+ * gameId — id игры в каталоге: готовый перевод засчитывается в значок «Полиглот».
+ * serverKey — AES-ключ паков Unreal из карточки игры в каталоге (ключ, введённый здесь, важнее).
+ */
+export default function GameTranslatePanel({ installedId, gameId, serverKey }: { installedId: string; gameId?: number; serverKey?: string }) {
   const electron = (window as any).electron;
   const dlg = useDialog();
   const [status, setStatus] = useState<Status | null>(null);
@@ -59,10 +71,16 @@ export default function GameTranslatePanel({ installedId, gameId }: { installedI
   const [result, setResult] = useState<Stats | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Ввод AES-ключа: открыт ли, текст, ошибка проверки, идёт ли сохранение
+  const [keyOpen, setKeyOpen] = useState(false);
+  const [keyText, setKeyText] = useState('');
+  const [keyError, setKeyError] = useState('');
+  const [keySaving, setKeySaving] = useState(false);
 
+  const opts = { serverKey: serverKey || '' };
   const refresh = useCallback(() => {
-    electron?.translatorStatus?.(installedId).then((s: Status) => setStatus(s)).catch(() => setStatus(null));
-  }, [electron, installedId]);
+    electron?.translatorStatus?.(installedId, { serverKey: serverKey || '' }).then((s: Status) => setStatus(s)).catch(() => setStatus(null));
+  }, [electron, installedId, serverKey]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -83,14 +101,28 @@ export default function GameTranslatePanel({ installedId, gameId }: { installedI
     setResult(null);
     setBusy(true);
     setProgress({ id: installedId, phase: 'scan' });
-    const res = await electron.translatorRun(installedId);
+    const res = await electron.translatorRun(installedId, opts);
     setBusy(false);
     setProgress(null);
     if (res?.error) {
       if (res.error !== 'Отменено') setError(res.error);
+      // текст оказался в зашифрованных паках или ключ не подошёл — сразу предлагаем ввести ключ
+      if (res.code === 'need-key' || res.code === 'bad-key') setKeyOpen(true);
     } else {
       setResult(res.stats);
     }
+    refresh();
+  };
+
+  const saveKey = async (value: string) => {
+    setKeyError('');
+    setKeySaving(true);
+    const res = await electron.translatorSetKey(installedId, value).catch((e: unknown) => ({ error: String((e as Error)?.message || e) }));
+    setKeySaving(false);
+    if (res?.error) { setKeyError(res.error); return; }
+    setKeyText('');
+    setKeyOpen(false);
+    setError('');
     refresh();
   };
 
@@ -109,6 +141,24 @@ export default function GameTranslatePanel({ installedId, gameId }: { installedI
   };
 
   const pct = progress?.total ? Math.min(100, Math.round(((progress.done || 0) / progress.total) * 100)) : 0;
+
+  const enc = status.encryption || null;
+  const blocked = !!status.blocked && !status.applied;
+  // Все паки зашифрованы, а подходящего ключа нет — переводить нечего: вместо кнопки просим ключ
+  const needKey = !!enc && enc.encrypted === enc.total && enc.keyState !== 'ok';
+  const canRun = !blocked && !needKey;
+  const showKeyForm = !blocked && (needKey || keyOpen);
+  // Причина, по которой перевод сейчас невозможен, — одной строкой
+  const reason = blocked
+    ? `Перевод для этой игры недоступен: ${status.blocked}`
+    : needKey
+      ? enc?.keyState === 'bad'
+        ? enc.keySource === 'manual'
+          ? 'Сохранённый ключ не подходит к пакам игры (возможно, игра обновилась). Введите другой ключ.'
+          : 'Ключ из каталога не подходит к этой версии игры. Введите другой ключ.'
+        : 'Паки игры зашифрованы (AES): без ключа игры текст не прочитать. Введите ключ — перевод соберётся в отдельный патч, зашифрованные паки останутся как есть.'
+      : '';
+  const shownError = error && error !== reason && !needKey ? error : '';
 
   return (
     <div className="tl-panel p-5">
@@ -130,11 +180,7 @@ export default function GameTranslatePanel({ installedId, gameId }: { installedI
         </span>
       </div>
 
-      {status.blocked && !status.applied && (
-        <p className="text-[12px] text-[#ff5b8a] mt-3 leading-relaxed">
-          Перевод для этой игры недоступен: {status.blocked}
-        </p>
-      )}
+      {reason && <p className="text-[12px] text-[#ff5b8a] mt-3 leading-relaxed">{reason}</p>}
 
       {status.nativeRussian && (
         <p className="text-[12px] text-[var(--green2)] mt-3 leading-relaxed">
@@ -165,14 +211,63 @@ export default function GameTranslatePanel({ installedId, gameId }: { installedI
         </div>
       ) : (
         <div className="mt-3 flex flex-col gap-2">
-          <button onClick={run} disabled={busy || (!!status.blocked && !status.applied)} className="tl-btn solid w-full justify-center disabled:opacity-40 disabled:cursor-not-allowed">
-            <Languages size={14} />
-            {status.applied ? 'Перевести заново' : 'Перевести на русский'}
-          </button>
+          {showKeyForm && (
+            <div className="flex flex-col gap-2">
+              <label htmlFor={`aes-key-${installedId}`} className={label}>AES-ключ игры</label>
+              <input
+                id={`aes-key-${installedId}`}
+                value={keyText}
+                onChange={(e) => { setKeyText(e.target.value); setKeyError(''); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && keyText.trim() && !keySaving) void saveKey(keyText); }}
+                placeholder="0x и 64 символа 0–9, A–F"
+                spellCheck={false}
+                autoComplete="off"
+                className="tl-field dense font-mono text-[12px]"
+              />
+              {keyError && <p className="text-[12px] text-[#ff5b8a] leading-relaxed">{keyError}</p>}
+              <button
+                onClick={() => void saveKey(keyText)}
+                disabled={!keyText.trim() || keySaving}
+                className="tl-btn solid w-full justify-center disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {keySaving ? <Loader2 size={14} className="animate-spin" /> : <KeyRound size={14} />}
+                Проверить и сохранить ключ
+              </button>
+              <p className="text-[11px] text-[var(--muted-2)] leading-relaxed">
+                Ключ проверяется по пакам игры и запоминается для неё. Его обычно публикуют моддеры игры.
+              </p>
+              {(enc?.keySource === 'manual' || !needKey) && (
+                <div className="flex gap-2">
+                  {enc?.keySource === 'manual' && (
+                    <button onClick={() => void saveKey('')} disabled={keySaving} className="tl-btn ghost flex-1 justify-center">Удалить свой ключ</button>
+                  )}
+                  {!needKey && (
+                    <button onClick={() => { setKeyOpen(false); setKeyError(''); }} className="tl-btn ghost flex-1 justify-center">Отмена</button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {canRun && (
+            <button onClick={run} disabled={busy} className="tl-btn solid w-full justify-center disabled:opacity-40 disabled:cursor-not-allowed">
+              <Languages size={14} />
+              {status.applied ? 'Перевести заново' : 'Перевести на русский'}
+            </button>
+          )}
           {status.applied && (
             <button onClick={revert} disabled={busy} className="tl-btn ghost w-full justify-center">
               <RotateCcw size={13} /> Откатить перевод
             </button>
+          )}
+          {enc && canRun && !keyOpen && (
+            <p className="text-[11px] text-[var(--muted-2)] leading-relaxed">
+              {enc.keyState === 'ok'
+                ? `Паки зашифрованы — используется ${enc.keySource === 'manual' ? 'ваш ключ' : 'ключ из каталога'}. `
+                : 'Часть паков игры зашифрована: если текст окажется в них, понадобится ключ. '}
+              <button onClick={() => setKeyOpen(true)} className="underline hover:text-[var(--muted)]">
+                {enc.keyState === 'ok' ? 'Изменить ключ' : 'Указать ключ'}
+              </button>
+            </p>
           )}
         </div>
       )}
@@ -191,7 +286,7 @@ export default function GameTranslatePanel({ installedId, gameId }: { installedI
           {result.badFonts?.length > 0 && ' Шрифты без кириллицы заменены на стандартный.'}
         </p>
       )}
-      {error && <p className="text-[12px] text-[#ff5b8a] mt-3 leading-relaxed">{error}</p>}
+      {shownError && <p className="text-[12px] text-[#ff5b8a] mt-3 leading-relaxed">{shownError}</p>}
 
       <p className="text-[11px] text-[var(--muted-2)] mt-3 leading-relaxed">
         {status.runtime

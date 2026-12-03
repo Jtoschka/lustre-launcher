@@ -174,11 +174,108 @@ const countUnsharedSiblings = (relativePath, relativeFilePaths, basenameCounts) 
   }).length
 }
 
+// --- Запускалки .bat / .cmd ---
+// Часть сборок запускается не exe, а скриптом: «Запустить Start.bat (из папки Launcher)», порты и
+// эмуляторы, «start_sp23.bat (для запуска кампании)». Скрипт выбирается файлом запуска, только
+// если он называется как запускалка и либо сам запускает exe из папки игры, либо exe игры нет вовсе.
+const LAUNCH_SCRIPT_RE = /^(start|launch|play|run|запуск)([ _\-.][^\\/]*)?\.(bat|cmd)$/i
+// скрипты-утилиты: сервер, настройки, установка, починка
+const SCRIPT_EXCLUDE_RE = /server|editor|tool|config|setup|install|unins|redist|fix|crack|update|patch|bench|clean|regist|unblock|firewall|admin|tweak|log/i
+const LAUNCH_SCRIPT_MAX_DEPTH = 3
+const LAUNCH_SCRIPT_MAX_BYTES = 64 * 1024
+
+/** Это скрипт-запускалка игры (по имени) */
+function isLaunchScript(file) {
+  const base = path.basename(String(file || ''))
+  return LAUNCH_SCRIPT_RE.test(base) && !SCRIPT_EXCLUDE_RE.test(base.replace(/\.(bat|cmd)$/i, ''))
+}
+
+/** Можно ли запускать файл как игру: exe игры или скрипт-запускалка */
+function isLaunchTarget(file) {
+  return isGameExe(file) || isLaunchScript(file)
+}
+
+/**
+ * Скрипт-запускалка, которую стоит предпочесть exe: среди файлов папки (rels — пути от корня).
+ * hasExe — нашёлся ли exe игры; если да, скрипт берётся, только когда сам упоминает exe из папки.
+ */
+function pickLaunchScript(folderPath, rels, hasExe) {
+  const exeNames = new Set(rels.filter((r) => /\.exe$/i.test(r)).map((r) => path.basename(r).toLowerCase()))
+  const order = (r) => {
+    const base = path.basename(r).toLowerCase()
+    const prefix = ['start', 'launch', 'play', 'run', 'запуск'].findIndex((p) => base.startsWith(p))
+    return [toSegments(r).length, prefix < 0 ? 9 : prefix, base.length]
+  }
+  const scripts = rels
+    .filter((r) => toSegments(r).length <= LAUNCH_SCRIPT_MAX_DEPTH && isLaunchScript(r))
+    .sort((a, b) => {
+      const x = order(a), y = order(b)
+      return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || a.localeCompare(b)
+    })
+  if (!hasExe && scripts.length) return path.join(folderPath, scripts[0])
+  const read = (r) => {
+    try {
+      const full = path.join(folderPath, r)
+      if (fs.statSync(full).size > LAUNCH_SCRIPT_MAX_BYTES) return ''
+      // %~dp0 / %~dp1 — «папка этого скрипта»: «"%~dp0game.exe"» → «"game.exe"»
+      return fs.readFileSync(full, 'latin1').toLowerCase().replace(/%~[a-z]*\d/g, '')
+    } catch { return '' }
+  }
+  // все скрипты папки (и вспомогательные): кто какой exe или скрипт упоминает
+  const allScripts = rels.filter((r) => /\.(bat|cmd)$/i.test(r) && toSegments(r).length <= LAUNCH_SCRIPT_MAX_DEPTH + 1)
+  const mentions = new Map(allScripts.map((r) => [path.basename(r).toLowerCase(), read(r).match(/[^\s"'\\/=%]+\.(exe|bat|cmd)\b/g) || []]))
+  // скрипт запускает программу из папки игры — сам или через другой скрипт (Start.bat → Play.cmd → exe)
+  const runsGameExe = (name, depth = 0) => {
+    if (depth > 3) return false
+    return (mentions.get(name) || []).some((n) =>
+      /\.exe$/.test(n) ? exeNames.has(n) : n !== name && runsGameExe(n, depth + 1))
+  }
+  for (const r of scripts) {
+    if (runsGameExe(path.basename(r).toLowerCase())) return path.join(folderPath, r)
+  }
+  return null
+}
+
+// exe для игровых консолей (сборки Xbox Series / GDK, PlayStation): на Windows сами не запускаются —
+// «game_scarlett_master.exe» рядом с образом системы консоли gameos.xvd
+const CONSOLE_EXE_RE = /_scarlett|scarlett_|_xbox|xbox_|_xsx\b|_ps[45]\b|gamecore/i
+function isConsoleExe(rel, rels) {
+  if (CONSOLE_EXE_RE.test(path.basename(rel))) return true
+  const dir = path.dirname(rel).toLowerCase()
+  return rels.some((r) => /\.xvd$/i.test(r) && path.dirname(r).toLowerCase() === dir)
+}
+
 // Лучший exe в папке игры: выкидываем redist/сервисные, предпочитаем exe
-// с токенами названия игры в имени, затем по числу "уникальных соседей" и глубине
+// с токенами названия игры в имени, затем по числу "уникальных соседей" и глубине.
+// Если сборка запускается скриптом (Start.bat, запускающий exe из папки), — он.
 function rankGameExecutable(folderPath, title) {
   try {
     const tree = walk(folderPath, 0, { files: [], dirs: [] }, 6)
+    const allRels = tree.files.map(f => path.relative(folderPath, f.path))
+    const exe = rankGameExe(folderPath, title, tree)
+    return pickLaunchScript(folderPath, allRels, !!exe) || exe
+  } catch { return null }
+}
+
+// 32-битная сборка по имени файла (NFS14_x86.exe, Game-x32.exe, game32bit.exe, Game_Win32.exe)
+// или папке (x86/, bin32/, win32/, Binaries/Win32/)
+const EXE_32BIT_NAME_RE = /(?:^|[_\-. ])(?:x86|x32|32bit|32-bit|win32)(?=\.exe$)|_x86/i
+const EXE_32BIT_DIR_RE = /^(?:x86|x32|bin32|win32|32bit|binaries32)$/i
+function is32BitExePath(rel) {
+  const parts = toSegments(rel)
+  const base = parts[parts.length - 1] || ''
+  return EXE_32BIT_NAME_RE.test(base) || parts.slice(0, -1).some((p) => EXE_32BIT_DIR_RE.test(p))
+}
+
+// Утилиты выбора языка и настроек рядом с игрой (GTAVLanguageSelect.exe, «Language Tool» в
+// портативке GTA V, LangChanger.exe, Settings.exe): сохраняют выбор и закрываются, поэтому при
+// запуске такой утилиты вместо игры меню языка появляется снова и снова
+const EXE_TOOL_RE = /lang(?:uage)?[ _\-.]?(?:select|selector|tool|changer|change|switch|setup|patch)|language|^lang[ _\-.]|settings|configurator|config[ _\-.]?tool|^config\.exe$/i
+// Файлы запуска, которые разработчик или раздача указывает явно: GTA V стартует через PlayGTAV.exe
+const KNOWN_LAUNCH_EXE = new Set(['playgtav.exe'])
+
+function rankGameExe(folderPath, title, tree) {
+  try {
     const titleTokens = new Set(
       String(title || '').toLowerCase().split(/[^a-z0-9а-яё]+/).filter(t => t.length >= 3)
     )
@@ -186,12 +283,16 @@ function rankGameExecutable(folderPath, title) {
     const candidates = rels.filter(r => {
       const base = path.basename(r)
       return /\.exe$/i.test(base) && !INSTALLER_NAME_RE.test(base) &&
-        !EXE_EXCLUDE_RE.test(base) && !isRedistributablePath(r) &&
+        !EXE_EXCLUDE_RE.test(base) && !isRedistributablePath(r) && !isConsoleExe(r, rels) &&
         // установщик с «игровым» именем (Rust_2636.exe = Inno Setup) — не игра
         !isInstallerStub(path.join(folderPath, r))
     })
     if (candidates.length === 0) return null
     if (candidates.length === 1) return path.join(folderPath, candidates[0])
+
+    const known = candidates.filter(r => KNOWN_LAUNCH_EXE.has(path.basename(r).toLowerCase()))
+      .sort((a, b) => toSegments(a).length - toSegments(b).length)
+    if (known.length) return path.join(folderPath, known[0])
 
     const named = candidates.filter(r => {
       const base = path.basename(r).toLowerCase().replace(/\.exe$/, '')
@@ -199,7 +300,12 @@ function rankGameExecutable(folderPath, title) {
       for (const t of titleTokens) if (baseTokens.has(t) || base.includes(t)) return true
       return false
     })
-    const pool = named.length ? named : candidates
+    // утилиты языка/настроек — только если кроме них ничего нет
+    const games = (named.length ? named : candidates).filter(r => !EXE_TOOL_RE.test(path.basename(r)))
+    const pool = games.length ? games
+      : (candidates.filter(r => !EXE_TOOL_RE.test(path.basename(r))).length
+        ? candidates.filter(r => !EXE_TOOL_RE.test(path.basename(r)))
+        : candidates)
     const counts = countBasenames(rels)
     const scored = pool.map(r => ({
       r,
@@ -210,9 +316,12 @@ function rankGameExecutable(folderPath, title) {
         -countUnsharedSiblings(r, rels, counts),
         toSegments(r).length,
         named.includes(r) ? 0 : 1,
+        // при прочих равных — 64-битная сборка: рядом с NFS14.exe лежит NFS14_x86.exe, и по алфавиту
+        // («_» раньше «.») выбиралась 32-битная, которая у NFS Rivals падает сразу после запуска
+        is32BitExePath(r) ? 1 : 0,
       ],
     }))
-    scored.sort((a, b) => a.s[0] - b.s[0] || a.s[1] - b.s[1] || a.s[2] - b.s[2] || a.s[3] - b.s[3] || a.r.localeCompare(b.r))
+    scored.sort((a, b) => a.s[0] - b.s[0] || a.s[1] - b.s[1] || a.s[2] - b.s[2] || a.s[3] - b.s[3] || a.s[4] - b.s[4] || a.r.localeCompare(b.r))
     return path.join(folderPath, scored[0].r)
   } catch { return null }
 }
@@ -362,6 +471,9 @@ function largestArchive(files) {
 
 const MAX_NESTED_ARCHIVES = 3
 
+// Столько отдельных архивов в подпапках рядом с готовым exe — уже данные игры, а не упаковка
+const GAME_DATA_ARCHIVES = 8
+
 // «Архив → архив → папка с игрой»: после распаковки внешнего архива в папке может оказаться
 // ещё один, и без его распаковки exe игры не найти. Распаковываем вложенные архивы на месте,
 // пока не появится exe или установщик; распакованный архив удаляем, чтобы не занимать место.
@@ -438,6 +550,28 @@ function silentInstallCommand(file, type, dir) {
   return null
 }
 
+// Ключ «папка по умолчанию» для мастера установщика. Есть только у Inno Setup и NSIS; null —
+// установщик папку не принимает (например, собственные установщики SKIDROW/CODEX на FreeArc:
+// ключей командной строки у них нет, игра встаёт в их папку, обычно «C:\Games\<Игра>»).
+function wizardDirArgs(type, dir) {
+  if (type === 'inno') return [`/DIR="${dir}"`]
+  if (type === 'nsis') return [`/D=${dir}`]
+  return null
+}
+
+// Названия игры для поиска её папки: название из каталога, имя раздачи и оно же без
+// группы релиза («Little.Misfortune-SKIDROW» → «Little Misfortune»)
+function gameNameVariants(entry) {
+  const raw = [entry?.title, entry?.name, String(entry?.name || '').replace(/-[A-Za-z0-9]{3,12}$/, '')]
+  return [...new Set(raw.filter(Boolean).map((n) => sanitizeName(n)).filter((n) => n && n !== 'Game'))]
+}
+
+// Куда игру мог поставить установщик, не принимающий папку: «<диск>:\Games\<Игра>» на каждом диске
+function defaultWizardDirs(entry) {
+  const names = gameNameVariants(entry)
+  return listDrives().flatMap(({ root }) => names.map((n) => path.join(root, 'Games', n)))
+}
+
 // 3010 у MSI — «установлено, нужна перезагрузка»
 const silentInstallSucceeded = (type, code) => code === 0 || (type === 'msi' && code === 3010)
 
@@ -500,6 +634,8 @@ function installerWatchScript(cmd, cwd, resultFile) {
     `  $i.FileName = ${q(cmd.exe)}; $i.Arguments = ${q(cmd.args.join(' '))}; $i.WorkingDirectory = ${q(cwd)}`,
     '  $i.UseShellExecute = $true',
     '  $p = [System.Diagnostics.Process]::Start($i)',
+    // установщик запущен (значит, окно прав администратора уже подтвердили): лаунчер сообщает это телефону
+    "  Put 'STARTED'",
     '} catch {',
     '  $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }',
     "  Put ('FAIL:' + $e.NativeErrorCode + ':' + $e.Message); exit 1",
@@ -526,7 +662,8 @@ function installerWatchScript(cmd, cwd, resultFile) {
   ].join('\r\n')
 }
 
-function runInstallerSilently(file, type, dir) {
+/** onStarted — установщик запустился (при правах администратора — после подтверждения UAC) */
+function runInstallerSilently(file, type, dir, onStarted) {
   const cmd = silentInstallCommand(file, type, dir)
   if (!cmd) return Promise.resolve({ error: 'неизвестный тип установщика' })
   const stamp = `${process.pid}-${Date.now()}`
@@ -554,6 +691,10 @@ function runInstallerSilently(file, type, dir) {
         "catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; Write-Output ('FAIL:' + $e.NativeErrorCode + ':' + $e.Message); exit 1 }",
       ].join('\n')
     : `& powershell.exe ${scriptArgs}; Write-Output "DONE"`
+  // ждём файл результата: скрипт пишет в него STARTED сразу после запуска установщика
+  const startedTimer = onStarted ? setInterval(() => {
+    if (fs.existsSync(resultFile)) { clearInterval(startedTimer); try { onStarted() } catch { /* не критично */ } }
+  }, 1000) : null
   return new Promise((resolve) => {
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n' + ps], {
       windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
@@ -564,8 +705,9 @@ function runInstallerSilently(file, type, dir) {
       fs.promises.rm(scriptFile, { force: true }).catch(() => {})
       fs.promises.rm(resultFile, { force: true }).catch(() => {})
     }
-    child.on('error', (e) => { cleanup(); resolve({ error: e.message }) })
+    child.on('error', (e) => { if (startedTimer) clearInterval(startedTimer); cleanup(); resolve({ error: e.message }) })
     child.on('exit', () => {
+      if (startedTimer) clearInterval(startedTimer)
       let res = out
       try { res = fs.readFileSync(resultFile, 'utf8').replace(/^﻿/, '') + '\n' + out } catch { /* скрипт не запустился */ }
       cleanup()
@@ -612,7 +754,17 @@ function detectInstall(contentPath) {
       const archiveSet = new Set(deepArchive.files.map((f) => f.path))
       const looseSize = deep.files.reduce((s, f) => s + (archiveSet.has(f.path) || ARCHIVE_FILE_RE.test(f.name) ? 0 : f.size), 0)
       const gameExe = rankGameExecutable(root, '')
-      if (gameExe && looseSize > deepArchive.total * 3) {
+      // Архивы — данные самой игры, а не упакованная игра: BeamNG.drive хранит машины и карты
+      // в content/vehicles/*.zip и content/levels/*.zip (десятки отдельных архивов, 4 ГБ в одном
+      // common.zip), и лаунчер распаковывал common.zip вместо установки. Признак — много отдельных
+      // архивов в подпапках раздачи; один большой архив рядом с маленьким exe по-прежнему игра.
+      const nestedGroups = new Set()
+      for (const f of deep.files) {
+        const g = path.resolve(path.dirname(f.path)) !== path.resolve(root) && archiveGroupOf(f.name)
+        if (g) nestedGroups.add(path.join(path.dirname(f.path), g.base).toLowerCase())
+      }
+      const gameData = !!gameExe && nestedGroups.size >= GAME_DATA_ARCHIVES
+      if (gameExe && (gameData || looseSize > deepArchive.total * 3)) {
         let entries = []
         try { entries = fs.readdirSync(root, { withFileTypes: true }) } catch {}
         const visible = entries.filter(e => e.name !== 'desktop.ini' && !e.name.startsWith('.'))
@@ -796,12 +948,39 @@ function isEmptyTree(p) {
   } catch { return false }
 }
 
+/** Размер папки в байтах; limit — можно остановиться, как только размер его превысил */
+function treeBytes(dir, limit = Infinity) {
+  let total = 0
+  const stack = [dir]
+  while (stack.length && total <= limit) {
+    const cur = stack.pop()
+    let items
+    try { items = fs.readdirSync(cur, { withFileTypes: true }) } catch { continue }
+    for (const it of items) {
+      const p = path.join(cur, it.name)
+      if (it.isDirectory()) stack.push(p)
+      else if (it.isFile()) { try { total += fs.statSync(p).size } catch { /* пропал */ } }
+    }
+  }
+  return total
+}
+
 // Поднимает найденный корень игры (findGameRootFromExe) в dest целиком: «dest/Repack/Game/…» → «dest/…».
 // Раньше на уровень dest вытаскивалась папка самого exe, и у игр Unreal exe из Binaries/Win64
 // оказывался рядом с Content — игра переставала запускаться. Возвращает true, если структура изменилась.
 function hoistGameRoot(dest, gameRoot) {
   try {
     if (!gameRoot || samePath(dest, gameRoot) || !isInside(gameRoot, dest)) return false
+    // «Корень» меньше соседней папки — значит, это не игра в лишней обёртке, а сборка из нескольких
+    // частей: «Launcher» (10 МБ, запускалка) рядом с «Game» (208 ГБ). Поднять запускалку и убрать
+    // игру в _extras — сломать запуск: скрипты ссылаются на соседние папки по относительным путям.
+    const top = path.relative(dest, gameRoot).split(/[\\/]/)[0]
+    const rootSize = treeBytes(gameRoot)
+    for (const n of fs.readdirSync(dest)) {
+      if (n.toLowerCase() === top.toLowerCase()) continue
+      const p = path.join(dest, n)
+      if (fs.statSync(p).isDirectory() && treeBytes(p, rootSize) > rootSize) return false
+    }
     // Переносим через временное имя: внутри корня игры может быть папка с тем же именем, что и он сам
     const staging = uniqueDest(path.join(dest, '.lustre-hoist'))
     fs.renameSync(gameRoot, staging)
@@ -1024,7 +1203,8 @@ function unblockFolder(target) {
   })
 }
 
-// Можно ли запускать файл как игру: не установщик и не утилита (QuickSFV, unins, redist…)
+// Можно ли запускать файл как игру: не установщик и не утилита (QuickSFV, unins, redist…).
+// Скрипты-запускалки (.bat) проверяет isLaunchTarget.
 function isGameExe(file) {
   const base = path.basename(String(file || ''))
   return /\.exe$/i.test(base) && !INSTALLER_NAME_RE.test(base) && !EXE_EXCLUDE_RE.test(base)
@@ -1234,10 +1414,33 @@ function migrateCustomPaths() {
 
 const legacyDirs = (key) => (loadAppPaths()[key] || []).filter((d) => typeof d === 'string' && d)
 
+// Старая папка игр по умолчанию — внутри профиля Windows (AppData\Roaming\LustreHub\games)
+const oldDefaultGamesDir = () => path.join(app.getPath('userData'), 'games')
+
+// Папка игр. По умолчанию — Lustre\Games в корне системного диска (C:\Lustre\Games), а не в
+// AppData: путь к профилю содержит имя пользователя, и с кириллицей в нём (C:\Users\Суета)
+// старые Unity-игры падают через несколько секунд после запуска (Cuphead, 0xe06d7363).
+// Если создать папку в корне диска нельзя (нет прав) — прежняя папка в AppData.
 function getGamesDir() {
-  const dir = folderOnDrive('installDrive') || path.join(app.getPath('userData'), 'games')
-  try { fs.mkdirSync(dir, { recursive: true }) } catch {}
-  return dir
+  const chosen = folderOnDrive('installDrive')
+  for (const dir of [chosen || path.join(systemDrive(), 'Lustre', DRIVE_FOLDERS.installDrive), oldDefaultGamesDir()]) {
+    try {
+      fs.mkdirSync(dir, { recursive: true })
+      return dir
+    } catch { /* нет прав — следующий вариант */ }
+  }
+  return oldDefaultGamesDir()
+}
+
+// Игры, поставленные в прежнюю папку по умолчанию (AppData), остаются на месте: папка
+// запоминается среди прежних папок установки — лаунчер находит такие игры и удаляет их целиком.
+function rememberOldGamesDir() {
+  const old = oldDefaultGamesDir()
+  if (!fs.existsSync(old) || path.resolve(getGamesDir()).toLowerCase() === path.resolve(old).toLowerCase()) return
+  const list = legacyDirs('legacyInstallDirs')
+  if (!list.some((d) => path.resolve(d).toLowerCase() === path.resolve(old).toLowerCase())) {
+    saveAppPaths({ legacyInstallDirs: [...list, old] })
+  }
 }
 
 function registryPath() {
@@ -1290,6 +1493,8 @@ function createDesktopShortcut(name, targetPath) {
 module.exports = {
   gameDisplayName,
   isGameExe,
+  isLaunchScript,
+  isLaunchTarget,
   extractorsFor,
   getBundled7z,
   detectInstall,
@@ -1303,7 +1508,11 @@ module.exports = {
   extractNestedArchives,
   detectInstallerType,
   silentInstallCommand,
+  wizardDirArgs,
+  gameNameVariants,
+  defaultWizardDirs,
   runInstallerSilently,
+  installerNeedsAdmin,
   isInstallerStub,
   isProtectedPath,
   isInside,
@@ -1324,11 +1533,15 @@ module.exports = {
   normalizeDrive,
   listDrives,
   folderOnDrive,
+  rememberOldGamesDir,
   migrateCustomPaths,
   legacyDirs,
   loadAppPaths,
   saveAppPaths,
   loadRegistry,
+  // нужен process-watcher.cjs (накопление playtimeMs): без экспорта каждое накопление падало
+  // с «saveRegistry is not a function», и ошибку глотал catch — время в реестре стояло на нуле
+  saveRegistry,
   registerGame,
   removeGameEntry,
   launchInstalledGame,

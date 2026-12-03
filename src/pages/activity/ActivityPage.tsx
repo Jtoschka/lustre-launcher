@@ -5,7 +5,8 @@ import {
   IconMessage, IconUserPlus, IconUsersGroup, IconStar, IconCrown, IconArrowUp, IconLoader2,
 } from '@tabler/icons-react';
 import ImageOr from '../../components/ImageOr';
-import ProBadge, { PRO_NICK_CLASS } from '../../components/ProBadge';
+import ProBadge from '../../components/ProBadge';
+import { proNick } from '../../utils/proNick';
 import { getActivityFeed, type ActivityItem, type ActivityKind } from '../../api/activity';
 import BadgeEmblem from '../../components/BadgeEmblem';
 import LevelEmblem from '../../components/LevelEmblem';
@@ -186,6 +187,7 @@ export default function ActivityPage() {
                         item={it}
                         actorName={name || ''}
                         isPro={!!user?.profile?.is_pro}
+                        nickStyle={user?.profile?.nick_style}
                         onOpen={(to) => navigate(to)}
                       />
                     ))}
@@ -237,10 +239,11 @@ export default function ActivityPage() {
   );
 }
 
-function ActivityRow({ item, actorName, isPro, onOpen }: {
+function ActivityRow({ item, actorName, isPro, nickStyle, onOpen }: {
   item: ActivityItem;
   actorName: string;
   isPro: boolean;
+  nickStyle?: string;
   onOpen: (to: string) => void;
 }) {
   const meta = KIND_META[item.kind] || KIND_META.library_add;
@@ -285,7 +288,7 @@ function ActivityRow({ item, actorName, isPro, onOpen }: {
         <p className="tl-term text-[15px] tl-muted leading-snug">
           <span className="inline-flex items-center gap-1.5 text-white">
             {isPro && <ProBadge />}
-            <span className={isPro ? PRO_NICK_CLASS : undefined}>{actorName}</span>
+            <span {...proNick({ is_pro: isPro, nick_style: nickStyle })}>{actorName}</span>
           </span>{' '}
           <span style={{ color: meta.color }}>{meta.verb}</span>{' '}
           {isLevel ? <span className="text-white">{item.target_id}</span> : item.target_name && (

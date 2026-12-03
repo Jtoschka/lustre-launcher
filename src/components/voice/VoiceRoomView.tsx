@@ -12,7 +12,7 @@ import { CtlBtn, HangupBtn, PersonTile, StreamTile, gridStyle } from '../call/Ca
 import ScreenSourcePicker, { type DesktopSource } from '../ScreenSourcePicker';
 import { MemberMenu } from './VoiceChannelsPanel';
 import { useVoice } from './useVoice';
-import { VoiceChatPanel } from './VoiceChatPanel';
+import { ChannelChat } from './ChannelChat';
 import { VoiceInviteDialog } from './VoiceInviteDialog';
 import './voice.css';
 
@@ -20,6 +20,8 @@ interface Props {
   communityId: number;
   communityName: string;
   channel: VoiceChannelInfo;
+  ownerId: number;
+  onJoinCommunity?: () => void;
 }
 
 type Tile =
@@ -27,7 +29,7 @@ type Tile =
   | { key: string; kind: 'stream'; m: VoiceMember };
 
 /** Голосовой канал: сцена участников (как в Discord), трансляции и панель управления. */
-export function VoiceRoomView({ communityId, communityName, channel }: Props) {
+export function VoiceRoomView({ communityId, communityName, channel, ownerId, onJoinCommunity }: Props) {
   const v = useVoice();
   const com = v.communities[communityId];
   const members = membersOf(communityId, channel.id);
@@ -181,7 +183,16 @@ export function VoiceRoomView({ communityId, communityName, channel }: Props) {
       )}
 
       </div>
-      {chatOpen && com?.canJoin && <VoiceChatPanel channelId={channel.id} canManage={!!com?.canManage} />}
+      {chatOpen && (
+        <aside className="w-[320px] shrink-0 flex flex-col min-h-0 border-l border-[var(--line)] bg-[var(--panel)]">
+          <div className="px-3 h-9 flex items-center border-b border-[var(--line)] shrink-0">
+            <span className="tl-head text-[10px] uppercase tracking-[0.2em] text-pearl/72">Чат канала</span>
+          </div>
+          <div className="flex-1 min-h-0">
+            <ChannelChat communityId={communityId} channel={channel} ownerId={ownerId} variant="panel" onJoin={onJoinCommunity} />
+          </div>
+        </aside>
+      )}
       </div>
 
       {inviting && (
@@ -220,6 +231,7 @@ function StageTile({ tile, v, big, onFocus, onMenu }: {
         get={() => (me ? v.localScreen : getRemoteScreen(m.user_id))}
         big={big}
         audioIdentity={me ? undefined : String(m.user_id)}
+        self={me}
         onClick={onFocus}
         onContextMenu={(x, y) => onMenu(m, x, y)}
       />

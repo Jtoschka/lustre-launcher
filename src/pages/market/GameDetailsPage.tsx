@@ -11,6 +11,7 @@ import { StoreIcon, storeLabel } from '../../components/storeLinks';
 import { useAuth } from '../../context/AuthContext';
 import { useAdultGate } from '../../components/AdultGate/AdultGate';
 import GameReviews from '../../components/GameReviews';
+import GameCommunitySection from '../../components/GameCommunitySection';
 import { useSettings } from '../../context/SettingsContext';
 import { notifyLibraryChanged } from '../../utils/libraryEvents';
 import type { Game } from './types';
@@ -19,6 +20,7 @@ import { RequirementList } from './components/details/RequirementsList';
 import GameModes from './components/details/GameModes';
 import DetailsCard from './components/details/DetailsCard';
 import GameActions from './components/details/GameActions';
+import PlayTogetherBlock from './components/details/PlayTogetherBlock';
 import { Loading } from '../../components/Loading';
 import { gameBannerUrl, gameBannerFallback, gameCoverUrl } from '../../utils/gameBanner';
 import { safeHtml } from '../../utils/safeHtml';
@@ -377,7 +379,10 @@ const GameDetailsPage: React.FC = () => {
                 Показать отзывы и комментарии сообщества
               </button>
             ) : (
-              <GameReviews gameId={game.ID} />
+              <>
+                <GameCommunitySection gameId={game.ID} gameTitle={game.title} />
+                <GameReviews gameId={game.ID} />
+              </>
             )}
           </div>
 
@@ -398,6 +403,8 @@ const GameDetailsPage: React.FC = () => {
               onToggleLibrary={toggleLibrary}
               onToggleFavorite={toggleFavorite}
             />
+
+            {user && <PlayTogetherBlock gameId={game.ID} title={game.title} />}
 
             {game.store_links && game.store_links.length > 0 && (
               <div className="space-y-2">

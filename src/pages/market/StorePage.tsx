@@ -6,7 +6,7 @@ export const StorePage = () => (
   <div className="animate-in fade-in pb-10 duration-500">
     <StoreSubNav />
     <main className="custom-scrollbar flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-[1240px] px-6 pt-8">
+      <div className="mx-auto max-w-[1548px] px-6 pt-8">
         <div className="tl-ticker">
           <span className="live">// STORE MODULE</span>
           <span>game catalogue</span>

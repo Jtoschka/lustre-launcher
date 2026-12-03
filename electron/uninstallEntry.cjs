@@ -55,6 +55,29 @@ async function findUninstallEntries(dir) {
   })
 }
 
+// Скрипт: все записи Uninstall с папкой программы (InstallLocation или папка деинсталлятора)
+const listScript = () => [
+  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+  `$roots = @(${ROOTS.map(psQuote).join(',')})`,
+  'foreach ($r in $roots) { Get-ChildItem $r -ErrorAction SilentlyContinue | ForEach-Object {',
+  '  $p = Get-ItemProperty $_.PSPath',
+  '  $loc = "$($p.InstallLocation)".Trim().Trim(\'"\').TrimEnd(\'\\\')',
+  '  if (-not $loc) { $un = "$($p.UninstallString)".Trim(); if ($un -match \'^"([^"]+)"\' -or $un -match \'^(.+?\\.exe)\') { $loc = Split-Path $Matches[1] -Parent } }',
+  '  "APP|$($_.PSPath)|$($p.DisplayName)|$loc"',
+  '} }',
+].join('\n')
+
+/** Все записи «Установленных приложений»: [{ key, name, dir }] (dir может быть пустым) */
+async function listUninstallLocations() {
+  if (process.platform !== 'win32') return []
+  const out = await runPs(listScript(), 30000)
+  return out.split(/\r?\n/).filter((l) => l.startsWith('APP|')).map((l) => {
+    // «|» в путях Windows не бывает, а в названии программы может встретиться
+    const parts = l.trim().split('|')
+    return { key: parts[1] || '', name: parts.slice(2, -1).join('|'), dir: parts.length > 3 ? parts[parts.length - 1] : '' }
+  }).filter((e) => e.key)
+}
+
 /**
  * Удалить игру как приложение Windows: деинсталлятор (тихо) + оставшиеся записи реестра.
  * Возвращает { removed: число убранных записей, cancelled: отказ в окне прав администратора }.
@@ -105,4 +128,4 @@ async function removeUninstallEntries(dir) {
   return { removed: entries.length - left.length, left: left.length }
 }
 
-module.exports = { findUninstallEntries, removeUninstallEntries, removeScript, findScript }
+module.exports = { findUninstallEntries, listUninstallLocations, removeUninstallEntries, removeScript, findScript, listScript }

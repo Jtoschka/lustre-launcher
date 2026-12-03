@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { notifyBellRefresh } from '../../utils/bell';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../components/Dialogs';
 import {
@@ -58,10 +59,20 @@ export default function SupportPage() {
     setOpenId(id);
     setDetailLoading(true);
     setDetail(null);
-    try { setDetail(await getTicket(id)); }
+    try { setDetail(await getTicket(id)); notifyBellRefresh(); }
     catch { dlg.alert({ title: 'Ошибка', message: 'Не удалось открыть обращение', danger: true }); setOpenId(null); }
     finally { setDetailLoading(false); }
   };
+
+  // ?ticket=ID — переход из колокольчика или системного уведомления об ответе поддержки
+  const [searchParams, setSearchParams] = useSearchParams();
+  const ticketParam = Number(searchParams.get('ticket')) || 0;
+  useEffect(() => {
+    if (!ticketParam) return;
+    void openTicket(ticketParam);
+    setSearchParams((p) => { p.delete('ticket'); return p; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticketParam]);
 
   const refreshDetail = async () => {
     if (openId === null) return;
@@ -88,15 +99,18 @@ export default function SupportPage() {
     }
   };
 
-  const sendReply = async () => {
-    if (!detail || !draft.trim()) return;
+  const sendReply = async (tokens: string[] = []): Promise<boolean> => {
+    const content = [draft.trim(), ...tokens].filter(Boolean).join('\n');
+    if (!detail || !content) return false;
     setReplyBusy(true);
     try {
-      await addTicketMessage(detail.id, draft.trim());
+      await addTicketMessage(detail.id, content);
       setDraft('');
       await refreshDetail();
+      return true;
     } catch (e: any) {
       dlg.alert({ title: 'Ошибка', message: e?.response?.data?.error || 'Не удалось отправить сообщение', danger: true });
+      return false;
     } finally {
       setReplyBusy(false);
     }
